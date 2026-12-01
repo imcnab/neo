@@ -82,6 +82,9 @@ function applySceneView() {
   const mode = sceneViewMode();
   wrap.classList.toggle('sv-scene', mode === 'scene');
   wrap.classList.toggle('sv-chapter', mode === 'chapter');
+  // the book's title page belongs to the whole book only
+  const paper = $('#paper');
+  if (paper) paper.classList.toggle('sv-narrow', mode !== 'book');
   for (const old of wrap.querySelectorAll('.sv-title')) old.remove();
   if (mode === 'book') {
     for (const el of wrap.querySelectorAll('[data-svoff]')) el.removeAttribute('data-svoff');

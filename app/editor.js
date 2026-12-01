@@ -254,7 +254,7 @@ function renderChapters() {
   applyPaged();
   renderAllFootnoteLists();
   renderNav();
-  if (sceneBook()) applySceneView(); // a book of scene files: one scene (or chapter) at a time
+  applySceneView(); // a book of scene files: one scene (or chapter) at a time (and any other book: the whole book)
 }
 
 async function deleteChapterToDarlings(chId, quiet = false) {
