@@ -30,3 +30,9 @@ pocket/www/dict/
 # working files beside the repo, never part of it
 Claude outputs/
 docs/sessions/
+
+# a writer's own books never enter this repository (tests use made-up fixtures)
+*.scriv/
+*.scriv.zip
+book-*/
+*Library/

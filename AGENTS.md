@@ -31,6 +31,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a feature. The product is 
 | `spell-ro.js` | Romanian diacritics, used by the worker. Does not alter the manuscript |
 | `dictionaries/<code>/` | Dictionaries NEO keeps itself (Hungarian, Danish), each a local `dictionary-<code>` package with its notice and license; see TRANSLATING.md |
 | `manuscript.js` | Standard manuscript format: the word count's rounding, the header's surname, the `.docx`'s parts and the PDF's page, from a model the window hands it. Plain JavaScript that also runs in Node (`window.NeoManuscript`, loaded by `index.html`) |
+| `scenes.js` | Scene files: one scene's paragraphs as Markdown (`sceneToMd`) and back (`mdToSceneHtml`), for books with `storage: 'scenes-md'`. Paragraphs, `*italic*` and `**bold**` only; `sceneProblems` names what a scene file can't hold. Plain JavaScript that also runs in Node (`window.NeoScenes`); tests `scripts/scenes.test.js` |
 | `scrivener.js` | Scrivener 3 import into the scene-per-file layout (`storage: 'scenes-md'`): re-runnable, keyed on binder UUIDs through `.import/scrivener-map.json`. Plain Node; CLI `npm run import:scrivener`, tests `scripts/scrivener-import.test.js` |
 | `locales/<code>.json` | One language. Regional files (`fr-CA.json`) hold only the strings that differ |
 | `pocket/` | Capacitor shell. It does not contain its own editor |
@@ -75,6 +76,14 @@ The Outline tab shows the book as index cards (OUTLINE CARDS in `app/`) unless `
 
 Brighter Interface is two settings: `library.uiBright` while writing (and on the shelf), `library.uiBrightAside` on the other tabs, bright unless turned off. `applyBright` picks one on every tab switch.
 - The walking note (`walkNoteUpdate`) is an overlay inside `.chapter`, plus a `data-walk` mark on the caret's paragraph that `captureBody` strips. `note.dismissed` hides it for good.
+
+## Books of scene files
+
+A book whose `book.json` says `"storage": "scenes-md"` keeps each scene in its own Markdown file (`scenes/<id>.md`, written by `scenes.js`; the Scrivener importer makes such books). The window still holds a chapter as HTML with a `p.scene-break` between scenes. Books of chapter files are untouched by all of this.
+
+- Every break names the scene under it: `data-scene="sc-…"` (SCENE IDS in `app/typing-rules.js`). A chapter's first scene has no break; its id is `book.chapters[chId].scenes[0]` (`firstSceneId`). `book.chapters[chId].scenes` is kept from the page (`refreshSceneList`, from `syncChapter` and `persistChapter`).
+- A break without an id gets one when its chapter is next synced or saved (`healSceneIds`); of two with the same id, the one on the page being read takes a new one. `data-sec-brk` is a different thing (the break planted for an outline note's ghost).
+- A scene keeps its id when it moves: card moves (`setSegmentDown`'s `sceneId`, `liftSegment` handing the first-scene id on), `joinChapter` (the joined chapter's first scene becomes a break with its id) and `splitChapterAt` (the new chapter's first scene is the break that was removed). `scripts/scene-ids.e2e.js`.
 
 ## Screenplays
 

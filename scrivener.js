@@ -261,7 +261,7 @@ const SCENE_BREAK_LINE = /^\s*(#|\*\s*\*\s*\*|\*{3,}|~{1,}|-{3,}|\u2042|\u2234)\
 // that happens to start "1. " or "# " stays a paragraph. Asterisks are left
 // alone on purpose: they are the writer's italics.
 function escapeLineStart(s) {
-  return s.replace(/^(#{1,6}\s|>|[-+]\s|\d+[.)]\s)/, '\\$1');
+  return s.replace(/^(#{1,6}\s|>|[-+]\s)/, '\\$1').replace(/^(\d+)([.)]\s)/, '$1\\$2');
 }
 
 function rtfToMarkdown(rtf, opts = {}) {

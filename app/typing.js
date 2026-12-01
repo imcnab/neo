@@ -904,7 +904,8 @@ let enterRun = 0;
 let breakRun = 0;
 
 // was: the caret's height in the window before the *** above it went
-function splitChapterAt(body, chId, block, sel, was) {
+// (sceneId: in a book of scene files, the scene that opens the new chapter)
+function splitChapterAt(body, chId, block, sel, was, sceneId) {
   // an empty line is no way to start a chapter, or end one: blank lines at
   // the seam stay behind (the new chapter opens on its first words)
   const blank = (p) => p && p.tagName === 'P' && !p.classList.contains('scene-break') && p.textContent.trim() === '' && !p.querySelector('.ph-mark');
@@ -928,6 +929,7 @@ function splitChapterAt(body, chId, block, sel, was) {
   const idx = book.chapterOrder.indexOf(chId);
   const newId = createChapterAt(idx + 1);
   chapterHTML[newId] = parts.join('') || '<p><br></p>';
+  setFirstScene(newId, sceneId || (sceneBook() ? newSceneId() : null));
   persistChapter(newId);
   renderChapters();
   settle();
@@ -1013,8 +1015,9 @@ function handleEnter(e, body, chId) {
         e.preventDefault();
         snapshotStructure('chapter split');
         const was = caretHeight();
+        const sid = prev.dataset.scene;
         prev.remove();
-        splitChapterAt(body, chId, block, sel, was);
+        splitChapterAt(body, chId, block, sel, was, sid);
         return true;
       }
       e.preventDefault();
@@ -1067,8 +1070,9 @@ function handleEnter(e, body, chId) {
     e.preventDefault();
     snapshotStructure('chapter split');
     const was = caretHeight();
+    const sid = prev.dataset.scene;
     prev.remove();
-    splitChapterAt(body, chId, block, sel, was);
+    splitChapterAt(body, chId, block, sel, was, sid);
     return true;
   }
 

@@ -730,10 +730,12 @@ function segmentStartEl(body, el) {
   return n;
 }
 
-function newSceneBreak(secId) {
+function newSceneBreak(secId, sceneId) {
   const b = document.createElement('p');
   b.className = 'scene-break';
   if (secId) b.dataset.secBrk = secId;
+  // a book of scene files: the scene under the break has its id from the start
+  if (sceneBook()) b.dataset.scene = sceneId || newSceneId();
   b.textContent = '***';
   return b;
 }
