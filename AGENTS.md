@@ -31,6 +31,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a feature. The product is 
 | `spell-ro.js` | Romanian diacritics, used by the worker. Does not alter the manuscript |
 | `dictionaries/<code>/` | Dictionaries NEO keeps itself (Hungarian, Danish), each a local `dictionary-<code>` package with its notice and license; see TRANSLATING.md |
 | `manuscript.js` | Standard manuscript format: the word count's rounding, the header's surname, the `.docx`'s parts and the PDF's page, from a model the window hands it. Plain JavaScript that also runs in Node (`window.NeoManuscript`, loaded by `index.html`) |
+| `scrivener.js` | Scrivener 3 import into the scene-per-file layout (`storage: 'scenes-md'`): re-runnable, keyed on binder UUIDs through `.import/scrivener-map.json`. Plain Node; CLI `npm run import:scrivener`, tests `scripts/scrivener-import.test.js` |
 | `locales/<code>.json` | One language. Regional files (`fr-CA.json`) hold only the strings that differ |
 | `pocket/` | Capacitor shell. It does not contain its own editor |
 | `print/` | Vendored Paged.js and hyphenation patterns for paperback PDFs |

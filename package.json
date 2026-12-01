@@ -34,6 +34,7 @@
     "release": "node scripts/release.js",
     "bundle": "node scripts/bundle.js",
     "try": "node scripts/try.js",
+    "import:scrivener": "node scripts/import-scrivener.js",
     "package": "npm run package:mac",
     "package:mac": "electron-builder --mac",
     "package:win": "electron-builder --win",
