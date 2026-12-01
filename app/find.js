@@ -450,4 +450,31 @@ async function importBooks() {
   if (results.length) await addImportedBooks(results, shelvesFor(currentAuthor().id)[0] || library.shelves[0]);
 }
 
+// File → Import Scrivener Project…: a new book of scene files, or the book
+// this project became last time brought up to date. The open book is put
+// away first (saved, and snapshotted when it is the one being updated), so
+// nothing it holds is written over the import; the book opens after it.
+async function importScrivenerProject() {
+  if (book) {
+    if (book.source && book.source.scrivener) {
+      try { await takeSnapshot(SNAP_KEPT); } catch (err) {
+        logSnap(err);
+        toast(t('NEO couldn’t snapshot the book as it is now, so nothing was imported.'), 6000);
+        return;
+      }
+    }
+    await backToShelf();
+    await Promise.allSettled(Object.values(chapterChain));
+  }
+  toast(t('Reading the Scrivener project…'), 4000);
+  const r = await window.neo.importScrivener();
+  if (!r || r.canceled) return;
+  if (r.error) { toast(t('Couldn’t import the Scrivener project: {error}', { error: r.error }), 8000); return; }
+  if (r.created) {
+    await placeTitle(shelvesFor(currentAuthor().id)[0] || library.shelves[0], r.bookId);
+    await writeLibrary(library);
+  }
+  await openBook(r.bookId);
+}
+
 $('#import-btn').onclick = importBooks;

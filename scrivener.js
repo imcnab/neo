@@ -562,7 +562,13 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
     throw new Error('This book was imported from a different Scrivener project (' + prev.project + '). Use --force to import anyway.');
   }
   const map = { format: FORMAT_VERSION, project: project.identifier, source: opts.sourceLabel || project.dir, lastImport: now.toISOString(), chapters: {}, scenes: {}, archive: {} };
-  const report = { added: [], updated: [], conflicts: [], unpaired: [], unchanged: 0, moved: [], removed: [], proposed: [], snapshotsImported: 0, archived: 0, archiveSkipped: archive.skipped, notices: plan.notices, words: 0 };
+  const report = { added: [], updated: [], conflicts: [], twins: [], unpaired: [], unchanged: 0, moved: [], removed: [], proposed: [], snapshotsImported: 0, archived: 0, archiveSkipped: archive.skipped, notices: plan.notices, words: 0, written: 0 };
+  // every write goes through here, so an import that changed nothing can say so
+  const put = (file, content) => {
+    const w = writeIfChanged(file, content, dry);
+    if (w) report.written++;
+    return w;
+  };
 
   // ids: known Scrivener items keep theirs, new ones get new ones
   const chapterId = (key, title) => {
@@ -609,25 +615,34 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
     if (unpaired) report.unpaired.push(s.title + ' (' + where[s.key].chapterTitle + '): ' + unpaired + ' paragraph' + (unpaired === 1 ? '' : 's'));
 
     if (current === null) {
-      writeIfChanged(mdFile, fresh, dry);
+      put(mdFile, fresh);
       report.added.push(s.title);
     } else if (current === fresh) {
       report.unchanged++;
     } else if (before && before.hash === hash(fresh)) {
       // Scrivener's text is as it was last time: the change was made here. Keep it.
       report.unchanged++;
+    } else if (before && before.hash !== hash(current)) {
+      // changed here and in Scrivener: the text here stays, and Scrivener's
+      // arrives as a scene of its own right after it
+      const twin = newId('sc');
+      put(path.join(scenesDir, twin + '.md'), fresh);
+      put(path.join(scenesDir, twin + '.meta.json'), jsonText({ id: twin, title: s.title + ' (from Scrivener)', type: DEFAULT_TYPE, twinOf: id, words: wordCount(fresh), source: { scrivener: { uuid: s.uuid, piece: s.piece, importedAt: now.toISOString() } } }));
+      const list = chapters[where[s.key].chapter].scenes;
+      list.splice(list.indexOf(id) + 1, 0, twin);
+      report.conflicts.push(s.title + ' (' + where[s.key].chapterTitle + ')');
+      report.twins.push(twin);
     } else {
-      const editedHere = before && before.hash !== hash(current);
-      writeIfChanged(path.join(bookDir, 'history', id, stamp + '.md'), snapshotText({ title: 'Before re-import from Scrivener', date: now.toISOString(), source: editedHere ? 'edited in the app since the last import' : 'previous import' }, current), dry);
-      writeIfChanged(mdFile, fresh, dry);
-      (editedHere ? report.conflicts : report.updated).push(s.title);
+      put(path.join(bookDir, 'history', id, stamp + '.md'), snapshotText({ title: 'Before re-import from Scrivener', date: now.toISOString(), source: 'previous import' }, current));
+      put(mdFile, fresh);
+      report.updated.push(s.title);
     }
 
     // Scrivener's own snapshots, once each
     for (const snap of s.snapshots) {
       const f = path.join(bookDir, 'history', id, snap.stamp + '.md');
       if (fs.existsSync(f)) continue;
-      writeIfChanged(f, snapshotText({ title: snap.title, date: snap.date, source: 'Scrivener snapshot' }, snap.text), dry);
+      put(f, snapshotText({ title: snap.title, date: snap.date, source: 'Scrivener snapshot' }, snap.text));
       report.snapshotsImported++;
     }
 
@@ -652,7 +667,7 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
         report.proposed.push({ id, title: s.title, chapter: where[s.key].chapterTitle, type: s.proposedType.type, reason: s.proposedType.reason });
       }
     } else if (next.typeProposal && !next.typeProposal.decision) delete next.typeProposal;
-    writeIfChanged(metaFile, jsonText(next), dry);
+    if (JSON.stringify(next) !== JSON.stringify(readJson(metaFile, null))) put(metaFile, jsonText(next));
 
     if (before && before.chapter && before.chapter !== where[s.key].chapter) report.moved.push(s.title + ' (now in ' + where[s.key].chapterTitle + ')');
     map.scenes[s.key] = { id, hash: hash(fresh), chapter: where[s.key].chapter };
@@ -672,12 +687,16 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
         fs.renameSync(f, path.join(dest, was.id + ext));
       }
     }
-    if (moved) report.removed.push(was.id + ' (Scrivener ' + key + ')');
+    if (moved) {
+      report.removed.push(was.id + ' (Scrivener ' + key + ')');
+      report.written++;
+    }
   }
 
   // book.json: the structure is Scrivener's, everything else is kept
   const bookFile = path.join(bookDir, 'book.json');
   const book = readJson(bookFile, null);
+  if (book) keepAppMade(book, prev, map, chapters, chapterOrder, scenesDir);
   const folder = path.basename(path.resolve(bookDir));
   const types = book && book.sceneTypes && typeof book.sceneTypes === 'object' ? book.sceneTypes : {};
   if (!types[DEFAULT_TYPE]) types[DEFAULT_TYPE] = { label: 'Scene' };
@@ -702,8 +721,11 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
     sceneTypes: types,
     source: { scrivener: { project: project.identifier, creator: project.creator } }
   };
-  if (!book || JSON.stringify({ ...book, modified: 0 }) !== JSON.stringify({ ...nextBook, modified: 0 })) nextBook.modified = now.toISOString();
-  writeIfChanged(bookFile, jsonText(nextBook), dry);
+  // (compared as data: the app writes the same JSON in its own layout)
+  if (!book || JSON.stringify({ ...book, modified: 0 }) !== JSON.stringify({ ...nextBook, modified: 0 })) {
+    nextBook.modified = now.toISOString();
+    put(bookFile, jsonText(nextBook));
+  }
 
   // the archive: a readable mirror of what sits outside the manuscript
   const archiveRoot = path.join(bookDir, 'archive', 'scrivener');
@@ -714,9 +736,10 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
     if (was && was.path !== rel && fs.existsSync(path.join(archiveRoot, was.path + '.md')) && !dry) {
       fs.mkdirSync(path.dirname(path.join(archiveRoot, rel)), { recursive: true });
       fs.renameSync(path.join(archiveRoot, was.path + '.md'), path.join(archiveRoot, rel + '.md'));
+      report.written++;
     }
     const body = snapshotText({ title: it.title, scrivener: it.uuid, binderPath: it.binderPath, status: it.status, label: it.label, synopsis: it.synopsis }, it.text + (it.notes ? '\n## Notes\n\n' + it.notes + '\n' : ''));
-    if (it.text.trim() || it.synopsis || it.notes) if (writeIfChanged(path.join(archiveRoot, rel + '.md'), body, dry)) report.archived++;
+    if (it.text.trim() || it.synopsis || it.notes) if (put(path.join(archiveRoot, rel + '.md'), body)) report.archived++;
     for (const m of it.media) {
       const dest = path.join(archiveRoot, rel + path.extname(m));
       if (!fs.existsSync(dest) || !fs.readFileSync(dest).equals(fs.readFileSync(m))) {
@@ -725,18 +748,68 @@ function importScrivener(scrivPath, bookDir, opts = {}) {
           fs.copyFileSync(m, dest);
         }
         report.archived++;
+        report.written++;
       }
     }
     map.archive[it.uuid] = { path: rel };
   }
 
   // the map changes only when something in it did (lastImport aside)
-  const same = JSON.stringify({ ...prev, lastImport: 0 }) === JSON.stringify({ ...map, lastImport: 0 });
-  if (!same) writeIfChanged(mapPath, jsonText(map), dry);
+  // (or where it was read from: a backup .zip of the same project is the same project)
+  const same = JSON.stringify({ ...prev, lastImport: 0, source: 0 }) === JSON.stringify({ ...map, lastImport: 0, source: 0 });
+  if (!same) put(mapPath, jsonText(map));
+  // nothing changed: nothing written, the last report included
+  report.nothingChanged = report.written === 0;
   report.text = reportText(report, plan, project, now, dry, opts);
-  writeIfChanged(path.join(bookDir, '.import', 'last-report.md'), report.text, dry);
+  if (!report.nothingChanged) writeIfChanged(path.join(bookDir, '.import', 'last-report.md'), report.text, dry);
   report.bookFile = bookFile;
   return report;
+}
+
+// Scenes and chapters made in the app (or twins from an earlier import)
+// aren't in Scrivener, so its structure alone would drop them from the
+// book. Each stays after what came before it last time: a scene after the
+// scene before it (wherever Scrivener put that one now), a chapter after
+// the chapter before it.
+function keepAppMade(book, prev, map, chapters, chapterOrder, scenesDir) {
+  const fromScrivener = new Set([...Object.values(prev.scenes), ...Object.values(map.scenes)].map((x) => x && x.id).filter(Boolean));
+  const scrivChapters = new Set([...Object.values(prev.chapters), ...Object.values(map.chapters)].map((x) => x && x.id).filter(Boolean));
+  const placed = new Set(Object.values(chapters).flatMap((c) => c.scenes));
+  const oldOrder = Array.isArray(book.chapterOrder) ? book.chapterOrder : [];
+  const oldChapters = book.chapters && typeof book.chapters === 'object' ? book.chapters : {};
+  const exists = (id) => fs.existsSync(path.join(scenesDir, id + '.md'));
+  // chapters made in the app, after the chapter before them
+  let after = null;
+  for (const cid of oldOrder) {
+    if (chapters[cid]) { after = cid; continue; }
+    if (scrivChapters.has(cid) || !oldChapters[cid]) continue;
+    const scenes = (oldChapters[cid].scenes || []).filter((id) => !fromScrivener.has(id) && !placed.has(id) && exists(id));
+    if (!scenes.length) continue;
+    chapters[cid] = { title: oldChapters[cid].title || '', scenes };
+    scenes.forEach((id) => placed.add(id));
+    chapterOrder.splice(after ? chapterOrder.indexOf(after) + 1 : 0, 0, cid);
+    after = cid;
+  }
+  // scenes made in the app, after the scene before them
+  for (const cid of oldOrder) {
+    let anchor = null;
+    for (const id of (oldChapters[cid] && oldChapters[cid].scenes) || []) {
+      if (placed.has(id)) { anchor = id; continue; }
+      if (fromScrivener.has(id) || !exists(id)) continue;
+      let list;
+      let at;
+      if (anchor) {
+        list = Object.values(chapters).find((c) => c.scenes.includes(anchor)).scenes;
+        at = list.indexOf(anchor) + 1;
+      } else if (chapters[cid]) {
+        list = chapters[cid].scenes;
+        at = 0;
+      } else continue;
+      list.splice(at, 0, id);
+      placed.add(id);
+      anchor = id;
+    }
+  }
 }
 
 function reportText(r, plan, project, now, dry, opts = {}) {
@@ -755,7 +828,8 @@ function reportText(r, plan, project, now, dry, opts = {}) {
     for (const x of arr) L.push('- ' + x);
     L.push('');
   };
-  list('Changed both here and in Scrivener (the version here was snapshotted, then replaced)', r.conflicts);
+  if (r.nothingChanged) L.push('Nothing changed.', '');
+  list('Changed both here and in Scrivener (both kept: Scrivener\'s text is the scene right after, titled "(from Scrivener)")', r.conflicts);
   list('Updated from Scrivener (previous text snapshotted)', r.updated);
   list('Moved to another chapter', r.moved);
   list('An asterisk without its partner (check the italics)', r.unpaired);
