@@ -2436,6 +2436,91 @@ ipcMain.handle('import:pick', async (_e, opts) => {
   return out;
 });
 
+// File → Import Scrivener Project…: a .scriv folder (or a backup .zip of
+// one) becomes a book of scene files, or updates the book it became last
+// time. The reading and writing happen in scrivener-worker.js, a process of
+// its own, so a big project never holds this one. The window has closed
+// the book first (its saves flushed, a snapshot taken), and opens it after.
+const SCRIVENER_LIMIT_MS = 30 * 60 * 1000;
+function runScrivenerWorker(data) {
+  return new Promise((resolve, reject) => {
+    let child = null;
+    let done = false;
+    const finish = (err, report) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { if (child) child.kill(); } catch { /* gone */ }
+      if (err) reject(err); else resolve(report);
+    };
+    const timer = setTimeout(() => finish(new Error(t('The import took too long and was stopped.'))), SCRIVENER_LIMIT_MS);
+    try {
+      child = utilityProcess.fork(path.join(__dirname, 'scrivener-worker.js'), [], { serviceName: 'NEO Scrivener import' });
+    } catch (err) { finish(err); return; }
+    child.on('message', (msg) => {
+      if (!msg || !msg.ok) finish(new Error((msg && msg.error) || 'the import failed'));
+      else finish(null, msg.report);
+    });
+    child.on('exit', (code) => finish(new Error(code ? 'the import stopped (' + code + ')' : 'the import ended without a result')));
+    child.postMessage(data);
+  });
+}
+
+ipcMain.handle('import:scrivener', async () => {
+  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  // a .scriv is a package on the Mac (picked like a file) and a folder elsewhere
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: t('Import a Scrivener project'),
+    properties: process.platform === 'darwin' ? ['openFile'] : ['openDirectory'],
+    filters: process.platform === 'darwin' ? [{ name: t('Scrivener projects'), extensions: ['scriv', 'zip'] }] : undefined
+  });
+  if (canceled || !filePaths.length) return { canceled: true };
+  ensureLibrary();
+  let report;
+  try {
+    report = await runScrivenerWorker({ source: filePaths[0], libraryDir: LIBRARY_DIR, opts: {} });
+  } catch (err) {
+    logError('scrivener import', err);
+    return { error: String((err && err.message) || err) };
+  }
+  // a new book gets the files every NEO book has
+  const dir = bookDir(report.bookId);
+  for (const [f, empty] of [['notes.html', ''], ['outline.html', ''], ['darlings.json', '[]\n'], ['stickies.json', '[]\n']]) {
+    if (!fs.existsSync(path.join(dir, f))) fs.writeFileSync(path.join(dir, f), empty);
+  }
+  // what changed, and the scene types to confirm, all at once
+  const lines = [];
+  if (report.nothingChanged) lines.push(t('Nothing changed since the last import.'));
+  else {
+    lines.push(t('New scenes: {n}', { n: report.added }), t('Updated from Scrivener: {n}', { n: report.updated }),
+      t('Moved: {n}', { n: report.moved }), t('Gone from the manuscript (kept in the archive): {n}', { n: report.removed }));
+    if (report.conflicts.length) lines.push('', t('Changed both here and in Scrivener, so both are kept (Scrivener’s text is the scene right after): {list}', { list: report.conflicts.join(', ') }));
+  }
+  const proposed = report.proposed || [];
+  if (proposed.length) lines.push('', t('{n} short first scenes look like epigraphs: {list}', { n: proposed.length, list: proposed.map((p) => p.chapter).join(', ') }));
+  const buttons = proposed.length ? [t('Make Them Epigraphs'), t('Leave Them as Scenes'), t('Decide Later')] : [t('OK')];
+  buttons.push(t('Open the Report'));
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'info',
+    message: report.created ? t('Imported from Scrivener') : t('Updated from Scrivener'),
+    detail: lines.join('\n'),
+    buttons,
+    defaultId: 0,
+    cancelId: proposed.length ? 2 : 0
+  });
+  try {
+    if (proposed.length && response < 2) {
+      const { decideTypes } = require('./scrivener.js');
+      decideTypes(dir, response === 0 ? 'accepted' : 'rejected', proposed.map((p) => p.id));
+    }
+  } catch (err) { logError('scrivener types', err); }
+  if (buttons[response] === t('Open the Report')) {
+    const { shell } = require('electron');
+    shell.openPath(path.join(dir, '.import', 'last-report.md')).catch(() => {});
+  }
+  return { bookId: report.bookId, created: report.created, nothingChanged: report.nothingChanged };
+});
+
 // ---------------------------------------------------------------------------
 // Robustness: error log, daily backups, single instance
 // ---------------------------------------------------------------------------
@@ -3047,6 +3132,10 @@ function buildMenu() {
           label: t('Import Manuscripts…'),
           accelerator: 'CmdOrCtrl+Shift+I',
           click: () => sendToWindow({ type: 'import' })
+        },
+        {
+          label: t('Import Scrivener Project…'),
+          click: () => sendToWindow({ type: 'importScrivener' })
         },
         {
           feature: 'exports',

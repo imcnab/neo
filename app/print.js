@@ -2151,6 +2151,7 @@ window.neo.onMenu(async (msg) => {
   if (msg.type === 'sceneStep' && sceneBook()) stepScene(msg.value);
   if (msg.type === 'import') importBooks();
   if (msg.type === 'importChapters') importChapters();
+  if (msg.type === 'importScrivener') importScrivenerProject();
   if (msg.type === 'stats') openStats();
   if (msg.type === 'chapterStep') gotoChapter(msg.value);
   if (msg.type === 'writingStyle') {

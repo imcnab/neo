@@ -10,73 +10,7 @@ const path = require('node:path');
 const { describe, test } = require('node:test');
 const { importScrivener, decideTypes, rtfToMarkdown } = require('../scrivener.js');
 
-const rtf = (body) => '{\\rtf1\\ansi\\ansicpg1252\\cocoartf2908\n{\\fonttbl\\f0\\froman\\fcharset0 Palatino-Roman;}\n{\\colortbl;\\red255\\green255\\blue255;}\n{\\*\\expandedcolortbl;;}\n\\pard\\tx360\\fi360\\sl264\\slmult1\\pardirnatural\\partightenfactor0\n\n\\f0\\fs26 \\cf0 ' + body + '}';
-const paras = (...ps) => rtf(ps.join('\\\n\\\n'));
-
-const U = {
-  act1: 'A0000000-0000-0000-0000-000000000001',
-  ch1: 'C1000000-0000-0000-0000-000000000001',
-  ch2: 'C2000000-0000-0000-0000-000000000002',
-  ch3: 'C3000000-0000-0000-0000-000000000003',
-  epi: 'E0000000-0000-0000-0000-000000000001',
-  s1: '51000000-0000-0000-0000-000000000001',
-  s2: '52000000-0000-0000-0000-000000000002',
-  s3: '53000000-0000-0000-0000-000000000003',
-  single: '5A000000-0000-0000-0000-00000000000A',
-  todo: 'D0000000-0000-0000-0000-000000000001',
-  trash: 'F0000000-0000-0000-0000-000000000001',
-  old: 'F1000000-0000-0000-0000-000000000001',
-  tmpl: 'B0000000-0000-0000-0000-000000000001',
-  sketch: 'B1000000-0000-0000-0000-000000000001'
-};
-
-const item = (uuid, type, title, extra = '', children = '') =>
-  `<BinderItem UUID="${uuid}" Type="${type}" Created="2026-11-27 11:41:19 +1100" Modified="2026-11-27 11:41:19 +1100"><Title>${title}</Title><MetaData>${extra}</MetaData>${children ? '<Children>' + children + '</Children>' : ''}</BinderItem>`;
-
-// chapters: { [chapterUuid]: [sceneUuid...] } in binder order
-function writeProject(dir, { chapters, texts, statusOf = {} }) {
-  const title = { [U.ch1]: 'Chapter 01', [U.ch2]: 'Chapter 02', [U.ch3]: 'Chapter 03' };
-  const sceneTitle = { [U.epi]: 'Epigraph', [U.s1]: 'Arrival', [U.s2]: 'The Room', [U.s3]: 'Night', [U.single]: 'All in one' };
-  const chapterXml = Object.entries(chapters).map(([ch, scenes]) =>
-    ch === U.single ? item(ch, 'Text', 'Chapter 03 draft') : item(ch, 'Folder', title[ch], '', scenes.map((s) => item(s, 'Text', sceneTitle[s], statusOf[s] ? `<StatusID>${statusOf[s]}</StatusID><SectionType>S1</SectionType>` : '')).join(''))).join('');
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<ScrivenerProject Identifier="PROJECT-1" Version="2.0" Creator="SCRMAC-3.5.2-17487">
-<Binder>
-${item(U.todo, 'Text', 'ToDo List')}
-${item('DRAFT-0000', 'DraftFolder', 'Manuscript', '', item(U.act1, 'Folder', 'Act 1', '', chapterXml))}
-${item('NOTES-0000', 'Folder', 'Notes')}
-${item(U.tmpl, 'Folder', 'Template Sheets', '', item(U.sketch, 'Text', 'Character Sketch'))}
-${item(U.trash, 'TrashFolder', 'Trash', '', item(U.old, 'Text', 'Old draft &amp; notes'))}
-</Binder>
-<SectionTypes><TypeDefinitions><Type ID="S1">Scene</Type></TypeDefinitions></SectionTypes>
-<StatusSettings><StatusItems><Status ID="-1">No Status</Status><Status ID="2">First Draft</Status></StatusItems></StatusSettings>
-<TemplateFolderUUID>${U.tmpl}</TemplateFolderUUID>
-</ScrivenerProject>`;
-  fs.mkdirSync(path.join(dir, 'Files', 'Data'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'Test.scrivx'), xml);
-  for (const [uuid, body] of Object.entries(texts)) {
-    const d = path.join(dir, 'Files', 'Data', uuid);
-    fs.mkdirSync(d, { recursive: true });
-    fs.writeFileSync(path.join(d, 'content.rtf'), body);
-  }
-  fs.writeFileSync(path.join(dir, 'Files', 'Data', U.s1, 'synopsis.txt'), 'They arrive.');
-  const snaps = path.join(dir, 'Snapshots', U.s1 + '.snapshots');
-  fs.mkdirSync(snaps, { recursive: true });
-  fs.writeFileSync(path.join(snaps, 'index.xml'), '<?xml version="1.0"?><Snapshots Version="1.0"><Snapshot><Title>Before edits</Title><Date>2026-11-27 17:15:21 +1100</Date></Snapshot></Snapshots>');
-  fs.writeFileSync(path.join(snaps, '2026-11-27-17-15-21+1100.rtf'), paras('An earlier arrival.'));
-}
-
-const baseTexts = () => ({
-  [U.epi]: paras('*From the log:* nothing moved.'),
-  [U.s1]: paras('We came in at dusk.', 'She checked the window.'),
-  [U.s2]: paras('The room was cold.'),
-  [U.s3]: paras('Night fell \\i slowly\\i0 , and then \\b all at once\\b0 .'),
-  [U.single]: paras('First part.', '#', 'Second part.'),
-  [U.todo]: paras('Fix chapter 2'),
-  [U.old]: paras('An old version.'),
-  [U.sketch]: paras('Name:', 'Age:')
-});
-const baseChapters = () => ({ [U.ch1]: [U.epi, U.s1, U.s2], [U.ch2]: [U.s3], [U.single]: [] });
+const { rtf, paras, U, writeProject, baseTexts, baseChapters } = require('./fixtures/scrivener-fixture.js');
 
 function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-scriv-'));
@@ -150,18 +84,24 @@ describe('Scrivener import', () => {
     assert.ok(!fs.readdirSync(archive).some((f) => /Template|Notes/.test(f)), 'templates and empty folders are skipped');
   });
 
-  test('a second import with nothing changed writes nothing but its report', () => {
+  test('a second import with nothing changed writes nothing and says so', () => {
     const { proj, book } = setup();
     importScrivener(proj, book);
     const before = new Map();
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : before.set(path.join(d, e.name), fs.readFileSync(path.join(d, e.name), 'utf8'))));
     walk(book);
+    const mtimes = new Map([...before.keys()].map((f) => [f, fs.statSync(f).mtimeMs]));
     const r = importScrivener(proj, book);
     assert.equal(r.unchanged, 6);
-    for (const [f, content] of before) if (!f.endsWith('last-report.md')) assert.equal(fs.readFileSync(f, 'utf8'), content, f);
+    assert.equal(r.nothingChanged, true);
+    assert.match(r.text, /Nothing changed/);
+    for (const [f, content] of before) {
+      assert.equal(fs.readFileSync(f, 'utf8'), content, f);
+      assert.equal(fs.statSync(f).mtimeMs, mtimes.get(f), 'not even rewritten: ' + f);
+    }
   });
 
-  test('re-import: Scrivener edits update, app edits survive, both is a snapshotted conflict', () => {
+  test('re-import: Scrivener edits update, app edits survive, both keeps both texts', () => {
     const { proj, book } = setup();
     importScrivener(proj, book);
     const [s1, s2, s3] = [idOf(book, U.s1), idOf(book, U.s2), idOf(book, U.s3)];
@@ -173,12 +113,100 @@ describe('Scrivener import', () => {
     writeProject(proj, { chapters: baseChapters(), texts });
     const r = importScrivener(proj, book, { now: new Date(2026, 11, 2, 10, 0, 0) });
     assert.deepEqual(r.updated, ['Arrival']);
-    assert.deepEqual(r.conflicts, ['Night']);
+    assert.deepEqual(r.conflicts, ['Night (Chapter 02)']);
     assert.equal(text(book, s1), 'We came in at night.\n');
     assert.equal(text(book, s2), 'Edited in the app.\n');
-    assert.equal(text(book, s3), 'Changed in Scrivener.\n');
+    assert.equal(text(book, s3), 'Also edited here.\n', 'the app\'s text is never overwritten');
     assert.match(fs.readFileSync(path.join(book, 'history', s1, '2026-12-02-10-00-00.md'), 'utf8'), /We came in at dusk/);
-    assert.match(fs.readFileSync(path.join(book, 'history', s3, '2026-12-02-10-00-00.md'), 'utf8'), /Also edited here/);
+    // Scrivener's text is the scene right after, a twin of its own
+    const b = bookJson(book);
+    const ch2 = b.chapters[b.chapterOrder[2]].scenes;
+    assert.equal(ch2.length, 2);
+    assert.equal(ch2[0], s3);
+    assert.equal(text(book, ch2[1]), 'Changed in Scrivener.\n');
+    assert.equal(meta(book, ch2[1]).twinOf, s3);
+    assert.equal(meta(book, ch2[1]).title, 'Night (from Scrivener)');
+    assert.match(r.text, /both kept/);
+    // and the next import leaves both alone
+    const again = importScrivener(proj, book, { now: new Date(2026, 11, 2, 11, 0, 0) });
+    assert.equal(again.conflicts.length, 0);
+    const b2 = bookJson(book);
+    assert.deepEqual(b2.chapters[b2.chapterOrder[2]].scenes, ch2);
+    assert.equal(text(book, s3), 'Also edited here.\n');
+  });
+
+  test('one re-import with a scene changed, added, moved and deleted reports each', () => {
+    const { proj, book } = setup();
+    importScrivener(proj, book);
+    const [s1, s2] = [idOf(book, U.s1), idOf(book, U.s3)];
+    const texts = baseTexts();
+    texts[U.s1] = paras('Changed in Scrivener.');
+    texts[U.s4] = paras('A new scene at dawn.');
+    // The Room is deleted, Night moves to chapter 1, Dawn is added to chapter 2
+    writeProject(proj, { chapters: { [U.ch1]: [U.epi, U.s1, U.s3], [U.ch2]: [U.s4], [U.single]: [] }, texts });
+    const r = importScrivener(proj, book, { now: new Date(2026, 11, 4, 9, 0, 0) });
+    assert.deepEqual(r.updated, ['Arrival']);
+    assert.deepEqual(r.added, ['Dawn']);
+    assert.deepEqual(r.moved, ['Night (now in Chapter 01)']);
+    assert.equal(r.removed.length, 1);
+    assert.equal(r.nothingChanged, false);
+    const b = bookJson(book);
+    assert.deepEqual(b.chapters[b.chapterOrder[1]].scenes.slice(1), [s1, s2]);
+    assert.equal(text(book, idOf(book, U.s4)), 'A new scene at dawn.\n');
+    for (const line of ['Updated from Scrivener', 'Moved to another chapter', 'Gone from the manuscript', 'New scenes: 1']) assert.ok(r.text.includes(line), line);
+  });
+
+  test('scenes and chapters made in the app stay in the book across a re-import', () => {
+    const { proj, book } = setup();
+    importScrivener(proj, book);
+    const [s1, s2] = [idOf(book, U.s1), idOf(book, U.s2)];
+    const b = bookJson(book);
+    const ch1 = b.chapterOrder[1];
+    // a scene written in the app after Arrival, and a chapter of the app's own at the end
+    fs.writeFileSync(path.join(book, 'scenes', 'sc-app1.md'), 'Written in the app.\n');
+    fs.writeFileSync(path.join(book, 'scenes', 'sc-app2.md'), 'A chapter of its own.\n');
+    b.chapters[ch1].scenes.splice(b.chapters[ch1].scenes.indexOf(s1) + 1, 0, 'sc-app1');
+    b.chapterOrder.push('ch-app');
+    b.chapters['ch-app'] = { title: 'Coda', scenes: ['sc-app2'] };
+    fs.writeFileSync(path.join(book, 'book.json'), JSON.stringify(b, null, 2) + '\n');
+    // Scrivener moves The Room to chapter 2
+    writeProject(proj, { chapters: { [U.ch1]: [U.epi, U.s1], [U.ch2]: [U.s2, U.s3], [U.single]: [] }, texts: baseTexts() });
+    importScrivener(proj, book);
+    const after = bookJson(book);
+    const at = after.chapters[ch1].scenes;
+    assert.equal(at[at.indexOf(s1) + 1], 'sc-app1');
+    assert.equal(after.chapterOrder[after.chapterOrder.length - 1], 'ch-app');
+    assert.deepEqual(after.chapters['ch-app'], { title: 'Coda', scenes: ['sc-app2'] });
+    assert.deepEqual(after.chapters[after.chapterOrder[2]].scenes[0], s2);
+    const all = after.chapterOrder.flatMap((c) => after.chapters[c].scenes);
+    assert.equal(new Set(all).size, all.length, 'every scene once');
+  });
+
+  test('a zip of the project imports the same as the folder', async () => {
+    const JSZip = require('jszip');
+    const { root, proj, book } = setup();
+    importScrivener(proj, book, { now: new Date(2026, 11, 1, 9, 0, 0), sourceLabel: 'Test' });
+    const zip = new JSZip();
+    const add = (d, rel) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) add(path.join(d, e.name), rel + e.name + '/');
+        else zip.file(rel + e.name, fs.readFileSync(path.join(d, e.name)));
+      }
+    };
+    add(proj, 'Test.scriv/');
+    const zipFile = path.join(root, 'Test.scriv.zip');
+    fs.writeFileSync(zipFile, await zip.generateAsync({ type: 'nodebuffer' }));
+    const { run } = require('../scrivener-worker.js');
+    const book2 = path.join(root, 'book-test2');
+    const r = await run({ source: zipFile, bookDir: book2, opts: { now: new Date(2026, 11, 1, 9, 0, 0).toISOString(), sourceLabel: 'Test' } });
+    assert.equal(r.added, 6);
+    // the same files, the same text (ids are the book's own, so compare in order)
+    const shape = (b) => {
+      const j = bookJson(b);
+      return j.chapterOrder.map((c) => ({ title: j.chapters[c].title, scenes: j.chapters[c].scenes.map((id) => text(b, id)) }));
+    };
+    assert.deepEqual(shape(book2), shape(book));
+    assert.ok(!fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('neo-scrivener-') && fs.existsSync(path.join(os.tmpdir(), f, 'Test.scriv'))), 'the unzipped copy is gone');
   });
 
   test('moves keep ids; scenes gone from the manuscript are archived, not deleted', () => {
