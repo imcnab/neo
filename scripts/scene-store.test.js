@@ -199,3 +199,58 @@ describe('scene metadata', () => {
     assert.throws(() => S.writeSceneMeta(dir, '../x', { title: 'x' }));
   });
 });
+
+describe('converting a book of chapter files', () => {
+  function legacyBook(chapters) {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'neo-convert-'));
+    fs.mkdirSync(path.join(d, 'chapters'));
+    fs.writeFileSync(path.join(d, 'book.json'), JSON.stringify({
+      id: 'book-old', title: 'Old', chapterOrder: Object.keys(chapters),
+      chapterTitles: { 'ch-1': 'One' }
+    }));
+    for (const [id, html] of Object.entries(chapters)) fs.writeFileSync(path.join(d, 'chapters', id + '.html'), html);
+    return d;
+  }
+
+  test('each chapter becomes its scenes; the chapter files move aside, never deleted', () => {
+    const d = legacyBook({
+      'ch-1': '<p>First <i>scene</i>.</p><p class="scene-break" data-scene="sc-kept">***</p><p>Second.</p>',
+      'ch-2': '<p>Another chapter.</p>'
+    });
+    const before = { 'ch-1': S.canonicalChapter(fs.readFileSync(path.join(d, 'chapters', 'ch-1.html'), 'utf8')) };
+    assert.deepEqual(S.convertBook(d), { scenes: 3, chapters: 2 });
+    const m = JSON.parse(fs.readFileSync(path.join(d, 'book.json'), 'utf8'));
+    assert.equal(m.storage, 'scenes-md');
+    assert.deepEqual(m.chapterOrder, ['ch-1', 'ch-2']);
+    assert.equal(m.chapters['ch-1'].title, 'One');
+    assert.equal(m.chapters['ch-1'].scenes.length, 2);
+    assert.equal(m.chapters['ch-1'].scenes[1], 'sc-kept', 'a break\'s id is kept');
+    assert.ok(!fs.existsSync(path.join(d, 'chapters')));
+    assert.ok(fs.existsSync(path.join(d, 'chapters.converted', 'ch-1.html')));
+    // the chapter reads back as it was
+    assert.equal(S.canonicalChapter(S.readChapter(d, 'ch-1')).replace(/data-scene="[^"]*"/g, ''), before['ch-1'].replace(/data-scene="[^"]*"/g, ''));
+    assert.equal(S.readChapter(d, 'ch-2'), '<p>Another chapter.</p>');
+  });
+
+  test('converting twice is refused with a plain sentence', () => {
+    const d = legacyBook({ 'ch-1': '<p>Words.</p>' });
+    S.convertBook(d);
+    assert.deepEqual(S.convertBook(d), { error: 'This book is already kept as scene files.' });
+  });
+
+  test('a book holding what a scene file can\'t is left exactly as it is', () => {
+    const d = legacyBook({ 'ch-1': '<p>Words<span class="fn">a note</span>.</p>' });
+    const json = fs.readFileSync(path.join(d, 'book.json'), 'utf8');
+    const r = S.convertBook(d);
+    assert.match(r.error, /footnote.*The book stays as it is\.$/);
+    assert.equal(fs.readFileSync(path.join(d, 'book.json'), 'utf8'), json);
+    assert.ok(fs.existsSync(path.join(d, 'chapters', 'ch-1.html')));
+    assert.ok(!fs.existsSync(path.join(d, 'scenes')));
+  });
+
+  test('an empty chapter, or one with no file yet, is one empty scene', () => {
+    const d = legacyBook({ 'ch-1': '' });
+    fs.unlinkSync(path.join(d, 'chapters', 'ch-1.html'));
+    assert.deepEqual(S.convertBook(d), { scenes: 1, chapters: 1 });
+  });
+});

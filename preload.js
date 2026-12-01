@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('neo', {
   syncChooseOffsite: () => ipcRenderer.invoke('sync:chooseOffsite'),
   syncApply: (opts) => ipcRenderer.invoke('sync:apply', opts),
   syncBackupNow: () => ipcRenderer.invoke('sync:backupNow'),
+  convertToScenes: (bookId, step) => ipcRenderer.invoke('book:convertToScenes', bookId, step),
   libraryPath: () => ipcRenderer.invoke('library:path'),
   pickCover: () => ipcRenderer.invoke('cover:pick'),
   setCover: (bookId, srcPath) => ipcRenderer.invoke('cover:set', bookId, srcPath),

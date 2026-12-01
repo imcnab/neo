@@ -110,6 +110,21 @@ To build installers: `npm install electron-builder --save-dev`, then `npm run pa
 
 The app is very simple: an Electron shell (`main.js`), a preload bridge (`preload.js`), and a renderer (`app/` + `styles.css` + `index.html`). If you know JavaScript, you can change NEO. Have at it.
 
+## Reviews with Claude Code
+
+A library kept as scene files can be reviewed by Claude Code through NEO's own tool server (`tools/neo-mcp/server.js`), which hands each reviewer only what it may see. A review pass runs locked down and keeps its record in the book's `editorial/passes/`:
+
+```
+npm run review -- --library "<library folder>" --hat blind --book 1 --until b1/ch05
+npm run review -- --library "<library folder>" --hat editor --book 1
+```
+
+To work on the books yourself with Claude Code (the author's hat: every scene, edits kept with a history copy, bible entries proposed in `bible/_proposed/`):
+
+```
+claude mcp add neo -- node "<neo folder>/tools/neo-mcp/server.js" --library "<library folder>" --hat author --run "<a folder for its records>"
+```
+
 ## Roadmap (things I'm dreaming up but may never get to):
 
 Chapter version history · manuscript format for agent submissions (Times New Roman, double-spaced, address block, just to make Kristin Nelson happy) · global end matter that updates every book at once (same for copyright pages, bios, etc).

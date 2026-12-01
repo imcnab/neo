@@ -2156,6 +2156,7 @@ window.neo.onMenu(async (msg) => {
   if (msg.type === 'backupNow') backupNow();
   if (msg.type === 'syncStatus') paintSyncDot(msg.status);
   if (msg.type === 'toast' && msg.text) toast(msg.text, 6000);
+  if (msg.type === 'convertToScenes') convertBookToScenes();
   if (msg.type === 'stats') openStats();
   if (msg.type === 'chapterStep') gotoChapter(msg.value);
   if (msg.type === 'writingStyle') {

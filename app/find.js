@@ -477,4 +477,26 @@ async function importScrivenerProject() {
   await openBook(r.bookId);
 }
 
+// Book → Convert to Scene Files…: snapshot the book as it is, save
+// everything, go back to the shelf, convert, and open it again
+async function convertBookToScenes() {
+  if (!book) return;
+  const id = book.id;
+  if (sceneBook()) { toast(t('This book is already kept as scene files.'), 5000); return; }
+  const ask = await window.neo.convertToScenes(id, 'ask');
+  if (ask && ask.error) { toast(ask.error, 6000); return; }
+  if (!ask || !ask.ok) return;
+  try { await takeSnapshot(SNAP_KEPT); } catch (err) {
+    logSnap(err);
+    toast(t('NEO couldn’t snapshot the book as it is now, so it wasn’t converted.'), 6000);
+    return;
+  }
+  await backToShelf();
+  await Promise.allSettled(Object.values(chapterChain));
+  const r = await window.neo.convertToScenes(id, 'run');
+  await openBook(id);
+  if (!r || r.error) { toast(t('The book wasn’t converted: {error}', { error: (r && r.error) || '?' }), 9000); return; }
+  toast(t('Converted: {scenes} scenes in {chapters} chapters.', { scenes: r.scenes, chapters: r.chapters }), 5000);
+}
+
 $('#import-btn').onclick = importBooks;

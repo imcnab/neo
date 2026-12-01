@@ -222,7 +222,49 @@ function listSceneMeta(dir, io = plainIo) {
   return out;
 }
 
+/*  CONVERTING A BOOK OF CHAPTER FILES  */
+
+// A book kept as chapters/<id>.html becomes a book of scene files, in
+// place. The scene files and the new book.json are written first; the
+// chapter files then move to chapters.converted/ (never deleted). A book
+// whose chapters hold what a scene file can't (footnotes, headings…) is
+// left as it is, with a sentence saying why; so is a book already
+// converted. Returns { scenes, chapters } or { error }.
+function convertBook(dir, io = plainIo) {
+  const meta = readMeta(dir, io);
+  if (!meta) return { error: 'There is no book.json in this book.' };
+  if (isSceneBook(meta) || fs.existsSync(path.join(dir, 'chapters.converted'))) return { error: 'This book is already kept as scene files.' };
+  const order = Array.isArray(meta.chapterOrder) ? meta.chapterOrder : [];
+  const plan = [];
+  const problems = new Set();
+  for (const chId of order) {
+    if (!safeId(chId)) return { error: 'A chapter of this book has a name scene files can\'t use (' + chId + ').' };
+    let html = '';
+    try { html = fs.readFileSync(path.join(dir, 'chapters', chId + '.html'), 'utf8'); } catch { /* an empty chapter */ }
+    const segs = splitChapter(html).map((seg, k) => {
+      for (const p of sceneProblems(seg.html)) problems.add(p);
+      return { id: k && safeId(seg.id) ? seg.id : newSceneId(), md: sceneToMd(seg.html) };
+    });
+    // (an id twice over gets a fresh one)
+    const seen = new Set();
+    for (const seg of segs) { if (seen.has(seg.id)) seg.id = newSceneId(); seen.add(seg.id); }
+    plan.push({ chId, segs });
+  }
+  if (problems.size) return { error: [...problems].join(' ') + ' The book stays as it is.' };
+  fs.mkdirSync(path.join(dir, 'scenes'), { recursive: true });
+  let scenes = 0;
+  const chapters = {};
+  for (const { chId, segs } of plan) {
+    for (const seg of segs) { io.writeFile(sceneFile(dir, seg.id), seg.md); scenes++; }
+    chapters[chId] = { title: (meta.chapterTitles || {})[chId] || '', scenes: segs.map((x) => x.id) };
+  }
+  io.writeJSON(path.join(dir, 'book.json'), { ...meta, storage: 'scenes-md', chapters });
+  if (fs.existsSync(path.join(dir, 'chapters'))) fs.renameSync(path.join(dir, 'chapters'), path.join(dir, 'chapters.converted'));
+  return { scenes, chapters: plan.length };
+}
+
 module.exports = {
+  convertBook,
   listSceneMeta,
   isSceneBook, splitChapter, readChapter, writeChapter, deleteChapter, chapterStamps,
   canonicalChapter, metaForWindow, metaFromWindow, readSceneMeta, writeSceneMeta, safeId
