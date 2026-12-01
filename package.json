@@ -35,6 +35,7 @@
     "bundle": "node scripts/bundle.js",
     "try": "node scripts/try.js",
     "import:scrivener": "node scripts/import-scrivener.js",
+    "review": "node scripts/review.js",
     "package": "npm run package:mac",
     "package:mac": "electron-builder --mac",
     "package:win": "electron-builder --win",
@@ -171,6 +172,7 @@
   },
   "dependencies": {
     "@farscrl/hunspell-wasm": "1.0.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "dictionary-da": "file:dictionaries/da",
     "dictionary-de": "^3.0.0",
     "dictionary-el": "^4.0.0",
@@ -190,7 +192,8 @@
     "dictionary-uk": "file:dictionaries/uk",
     "electron-updater": "^6.3.9",
     "jszip": "^3.10.1",
-    "koffi": "2.16.3"
+    "koffi": "2.16.3",
+    "zod": "4.6.7"
   },
   "allowScripts": {
     "electron@33.4.11": true
