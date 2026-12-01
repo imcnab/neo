@@ -935,7 +935,7 @@ function readLibraryFile() {
   const ids = [];
   try {
     for (const d of fs.readdirSync(LIBRARY_DIR)) {
-      if (d.startsWith('book-') && fs.existsSync(path.join(LIBRARY_DIR, d, 'chapters'))) ids.push(d);
+      if (d.startsWith('book-') && ['chapters', 'scenes'].some((f) => fs.existsSync(path.join(LIBRARY_DIR, d, f)))) ids.push(d);
     }
   } catch { /* empty */ }
   const seed = { authorName: '', penNames: [], firstRunDone: ids.length > 0, pageTheme: 'night',
@@ -963,7 +963,7 @@ ipcMain.handle('book:create', (_e, meta) => {
   const id = 'book-' + (slug ? slug + '-' : '') +
     Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
   const dir = bookDir(id);
-  fs.mkdirSync(path.join(dir, 'chapters'), { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
   const book = {
     id,
     title: meta.title || t('Untitled'),
@@ -976,7 +976,17 @@ ipcMain.handle('book:create', (_e, meta) => {
     chapterOrder: [],
     tabNames: { notes: 'Notes', outline: 'Outline' } // shown translated (see tabName in app/)
   };
+  // a library that is a series (series.json) makes books of scene files,
+  // and the new book joins the end of the series
+  const seriesFile = path.join(LIBRARY_DIR, 'series.json');
+  const series = fs.existsSync(seriesFile) ? readJSON(seriesFile, null) : null;
+  if (series && Array.isArray(series.books)) {
+    book.storage = 'scenes-md';
+    book.chapters = {};
+    fs.mkdirSync(path.join(dir, 'scenes'), { recursive: true });
+  } else fs.mkdirSync(path.join(dir, 'chapters'), { recursive: true });
   writeJSON(path.join(dir, 'book.json'), book);
+  if (series && Array.isArray(series.books)) writeJSON(seriesFile, { ...series, books: [...series.books, id] });
   fs.writeFileSync(path.join(dir, 'notes.html'), '');
   fs.writeFileSync(path.join(dir, 'outline.html'), '');
   writeJSON(path.join(dir, 'darlings.json'), []);
@@ -1199,6 +1209,27 @@ ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => {
 ipcMain.handle('scene:readMeta', (_e, bookId, sceneId) => {
   if (!sceneStore.safeId(sceneId)) throw new Error('Invalid scene id');
   return sceneStore.readSceneMeta(bookDir(bookId), sceneId, sceneIo);
+});
+// Book → Convert to Scene Files…: a book of chapter files becomes a book of
+// scene files in place (scene-store.js convertBook). `step` 'ask' shows
+// what will happen and answers { ok }; 'run' converts (the window has
+// snapshotted the book and gone back to the shelf first) and answers
+// { scenes, chapters } or { error }.
+ipcMain.handle('book:convertToScenes', async (e, bookId, step) => {
+  const dir = bookDir(bookId);
+  if (isSceneBookDir(bookId)) return { error: t('This book is already kept as scene files.') };
+  if (step === 'ask') {
+    const r = await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), {
+      type: 'question',
+      buttons: [t('Convert'), t('Cancel')], defaultId: 0, cancelId: 1,
+      message: t('Convert this book to scene files?'),
+      detail: t('Each scene is kept in a file of its own, so the book can be synced, reviewed and imported again scene by scene. A snapshot is taken first, and the chapter files are kept in chapters.converted.')
+    });
+    return { ok: r.response === 0 };
+  }
+  const out = sceneStore.convertBook(dir, sceneIo);
+  if (out.error) logError('convert', bookId + ': ' + out.error);
+  return out;
 });
 ipcMain.handle('scene:listMeta', (_e, bookId) => sceneStore.listSceneMeta(bookDir(bookId), sceneIo));
 ipcMain.handle('scene:writeMeta', (_e, bookId, sceneId, changes) => {
@@ -3412,6 +3443,11 @@ function buildMenu() {
         {
           label: t('Import Scrivener Project…'),
           click: () => sendToWindow({ type: 'importScrivener' })
+        },
+        {
+          label: t('Convert Book to Scene Files…'),
+          enabled: bookOpenState && !scriptState.on,
+          click: () => sendToWindow({ type: 'convertToScenes' })
         },
         {
           feature: 'exports',
