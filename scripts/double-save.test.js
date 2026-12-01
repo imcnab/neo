@@ -38,6 +38,7 @@ function bookInMemory(chapters) {
     captureCaret: () => null,
     saveMeta: async () => {},
     maybeDailySnapshot: none,
+    sceneBook: () => false,
     flushAux: none, flushStickiesSave: none, flushSidecars: none
   });
   for (const [from, to] of SLICES) {

@@ -44,6 +44,8 @@ function chapterSegments(chId) {
     seg.first = prose.map((p) => p.textContent.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
     seg.flag = seg.ps.some((p) => p.querySelector && p.querySelector('.ph-mark'));
   }
+  // a book of scene files: which scene each section is
+  if (sceneBook()) segs.forEach((seg, k) => { seg.scene = (seg.brk ? seg.brk.dataset.scene : k === 0 ? firstSceneId(chId) : null) || null; });
   return segs;
 }
 
@@ -1167,33 +1169,51 @@ function liftSegment(body, seg) {
   // the chapter's first section left: the next one's *** would open the chapter
   if (!seg.brk) {
     const f = body.firstElementChild;
-    if (f && f.classList.contains('scene-break')) f.remove();
+    if (f && f.classList.contains('scene-break')) {
+      // (and in a book of scene files that scene is the chapter's first now)
+      const sec = body.closest('.chapter');
+      if (sec && f.dataset.scene) setFirstScene(sec.dataset.id, f.dataset.scene);
+      f.remove();
+    }
   }
   if (!body.firstElementChild) body.innerHTML = '<p><br></p>';
 }
 
 // set lines down in a chapter, before a section (or at the end)
-function setSegmentDown(body, ps, brk, target) {
+// (sceneId: in a book of scene files, the scene the lines are, kept on
+// whichever break or chapter start they end up behind)
+function setSegmentDown(body, ps, brk, target, sceneId) {
+  const scenes = sceneBook();
+  const moved = scenes ? (brk && brk.dataset.scene) || sceneId : null;
+  const chId = scenes && body.closest('.chapter') ? body.closest('.chapter').dataset.id : null;
   const blank = !body.innerText.trim() && !body.querySelector('.scene-break, .ghost, .ph-mark');
   if (!target && blank) {
     body.innerHTML = '';
     for (const p of ps) body.appendChild(p);
+    if (chId) setFirstScene(chId, moved);
     return;
   }
   const tBrk = target && target.brk && target.brk.isConnected ? target.brk : null;
   const tFirst = target && target.ps.find((p) => p.isConnected);
   if (tBrk) {
-    body.insertBefore(brk || newSceneBreak(), tBrk);
+    body.insertBefore(brk || newSceneBreak(undefined, moved), tBrk);
     for (const p of ps) body.insertBefore(p, tBrk);
     return;
   }
   if (tFirst) {
-    // ahead of the chapter's first section
+    // ahead of the chapter's first section (whose scene the break now opens,
+    // while the lines set down are the chapter's first scene)
+    const was = chId ? firstSceneId(chId) : undefined;
     for (const p of ps) body.insertBefore(p, tFirst);
-    body.insertBefore(brk || newSceneBreak(), tFirst);
+    const sep = brk || newSceneBreak(undefined, was);
+    if (chId) {
+      if (was) sep.dataset.scene = was;
+      setFirstScene(chId, moved);
+    }
+    body.insertBefore(sep, tFirst);
     return;
   }
-  if (!(body.lastElementChild && body.lastElementChild.classList.contains('scene-break'))) body.appendChild(brk || newSceneBreak());
+  if (!(body.lastElementChild && body.lastElementChild.classList.contains('scene-break'))) body.appendChild(brk || newSceneBreak(undefined, moved));
   for (const p of ps) body.appendChild(p);
 }
 
@@ -1224,7 +1244,7 @@ function moveSection(fromCh, segIdx, to) {
   snapshotStructure('card moved');
   const settle = holdDay();
   liftSegment(fromBody, seg);
-  setSegmentDown(toBody, seg.ps, seg.brk, target);
+  setSegmentDown(toBody, seg.ps, seg.brk, target, seg.scene);
   if (seg.id && fromCh !== to.ch) {
     const from = book.sectionNotes[fromCh] || [];
     const note = from.find((s) => s.id === seg.id);
@@ -1278,6 +1298,7 @@ function sectionToChapter(chId, segIdx) {
   const newId = newEntryId();
   book.chapterOrder.splice(book.chapterOrder.indexOf(chId) + 1, 0, newId);
   chapterHTML[newId] = html;
+  setFirstScene(newId, seg.scene); // a book of scene files: the scene keeps its id
   book.chapterNotes = book.chapterNotes || {};
   if (note && note.text) book.chapterNotes[newId] = note.text;
   for (const s of stickies) if (prose.some((p) => p.querySelector(`.ph-mark[data-sid="${s.id}"]`))) s.chapterId = newId;
@@ -1418,7 +1439,8 @@ async function joinChapter(chId, intoCh) {
   const intoBlank = !into.innerText.trim() && !into.querySelector('.scene-break, .ghost, .ph-mark');
   if (hasLines) {
     if (intoBlank) into.innerHTML = '';
-    else if (!(into.lastElementChild && into.lastElementChild.classList.contains('scene-break'))) into.appendChild(newSceneBreak(sec.id));
+    // (in a book of scene files the joined chapter's first scene keeps its id)
+    else if (!(into.lastElementChild && into.lastElementChild.classList.contains('scene-break'))) into.appendChild(newSceneBreak(sec.id, firstSceneId(chId)));
     // a chapter that opened with a *** keeps just the one
     if (moving[0].classList.contains('scene-break') && into.lastElementChild && into.lastElementChild.classList.contains('scene-break')) moving.shift().remove();
     for (const el of moving) into.appendChild(el);

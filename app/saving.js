@@ -264,6 +264,13 @@ const chapterChain = {};
 function persistChapter(chId, html) {
   if (!book) return Promise.resolve(false);
   if (html === undefined) html = chapterHTML[chId] || '';
+  // a book of scene files: no scene break goes to disk without its id
+  if (sceneBook() && html === chapterHTML[chId]) {
+    const body = chapterBodyEl(chId);
+    const healed = body ? (healSceneIds(body) ? captureBody(body) : html) : healSceneIdsHtml(html);
+    if (healed !== html) html = chapterHTML[chId] = healed;
+    refreshSceneList(chId, body);
+  }
   const bookId = book.id;
   const key = bookId + '/' + chId;
   savedHTML[chId] = html;

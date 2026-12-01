@@ -56,6 +56,89 @@ function sceneBreakDelete(e, body, chId) {
   return true;
 }
 
+/*  SCENE IDS  */
+
+// A book stored as scene files (book.json "storage": "scenes-md") keeps
+// each scene in its own file, so every scene break on the page says which
+// scene starts under it: data-scene="sc-…" on the p.scene-break. (A
+// chapter's first scene has no break; its id is book.chapters[chId].scenes[0].)
+// The id is the scene's for good: it stays through undo, a card dragged to
+// another chapter, a chapter joined to another. A break that lacks one (typed
+// ***, a split from the cards, a paste) gets one the next time the page is
+// read, and of two breaks with the same id (a copy pasted) the one on the
+// page being read takes a new one. Books of chapter files are left alone.
+// healSceneIds answers whether the chapter's breaks changed since it last
+// looked (so its scene list in book.chapters is brought up to date).
+const sceneBook = () => !!(book && book.storage === 'scenes-md');
+// (new ids come from newSceneId in app/cards.js, which a script's scenes use too)
+// the id of a chapter's first scene (the one with no break above it)
+const firstSceneId = (chId) => {
+  const ch = sceneBook() && book.chapters && book.chapters[chId];
+  return (ch && Array.isArray(ch.scenes) && ch.scenes[0]) || undefined;
+};
+// a chapter's first scene is now this one (a section moved or lifted out)
+function setFirstScene(chId, id) {
+  if (!sceneBook() || !id) return;
+  book.chapters = book.chapters || {};
+  const ch = book.chapters[chId] = book.chapters[chId] || { title: (book.chapterTitles || {})[chId] || '', scenes: [] };
+  ch.scenes = [id].concat((ch.scenes || []).slice(1).filter((s) => s !== id));
+}
+// book.chapters[chId].scenes from the page: the first scene, then one per break
+function refreshSceneList(chId, body) {
+  if (!sceneBook()) return;
+  const html = body ? null : chapterHTML[chId] || '';
+  const ids = body
+    ? [...body.querySelectorAll(':scope > p.scene-break')].map((b) => b.dataset.scene)
+    : [...html.matchAll(/<p\b[^>]*\bclass="[^"]*\bscene-break\b[^>]*>/g)].map((m) => (/ data-scene="([^"]*)"/.exec(m[0]) || [])[1]);
+  const first = firstSceneId(chId) || newSceneId();
+  book.chapters = book.chapters || {};
+  const ch = book.chapters[chId] = book.chapters[chId] || { title: (book.chapterTitles || {})[chId] || '', scenes: [] };
+  const next = [first, ...ids.filter(Boolean)];
+  if (JSON.stringify(next) !== JSON.stringify(ch.scenes)) {
+    ch.scenes = next;
+    scheduleMetaSave();
+  }
+}
+const sceneIdsSeen = new WeakMap(); // body -> the ids it had when last healed
+function sceneIdTakenElsewhere(id, body) {
+  for (const b of document.querySelectorAll(`#chapters p.scene-break[data-scene="${CSS.escape(id)}"]`)) if (!body.contains(b)) return true;
+  // a chapter not on the page (the scene view shows one at a time)
+  const needle = `data-scene="${id}"`;
+  for (const c of (book && book.chapterOrder) || []) {
+    if (document.querySelector(`#chapters .chapter[data-id="${CSS.escape(c)}"] .chapter-body`)) continue;
+    const ownBody = body.closest && body.closest('.chapter');
+    if (ownBody && ownBody.dataset.id === c) continue;
+    if ((chapterHTML[c] || '').includes(needle)) return true;
+  }
+  return false;
+}
+function healSceneIds(body) {
+  if (!sceneBook() || !body || !body.closest || !body.closest('#chapters, #scene-view')) return false;
+  const brks = [...body.querySelectorAll(':scope > p.scene-break')];
+  const sig = brks.map((b) => b.dataset.scene || '').join(' ');
+  if (sceneIdsSeen.get(body) === sig) return false; // nothing about the breaks changed
+  const here = new Set();
+  for (const b of brks) {
+    const id = b.dataset.scene;
+    if (!id || here.has(id) || sceneIdTakenElsewhere(id, body)) b.dataset.scene = newSceneId();
+    here.add(b.dataset.scene);
+  }
+  sceneIdsSeen.set(body, brks.map((b) => b.dataset.scene).join(' '));
+  return true; // the breaks changed since last time: the chapter's scene list may have too
+}
+// the same for a chapter's HTML that isn't on the page (a string)
+function healSceneIdsHtml(html) {
+  if (!sceneBook() || !html || html.indexOf('scene-break') < 0) return html;
+  const here = new Set();
+  return html.replace(/<p\b[^>]*\bclass="[^"]*\bscene-break\b[^"]*"[^>]*>/g, (tag) => {
+    const m = / data-scene="([^"]*)"/.exec(tag);
+    if (m && m[1] && !here.has(m[1])) { here.add(m[1]); return tag; }
+    const id = newSceneId();
+    here.add(id);
+    return m ? tag.replace(m[0], ` data-scene="${id}"`) : tag.replace(/^<p\b/, `<p data-scene="${id}"`);
+  });
+}
+
 // Read a body's HTML for saving:
 function captureBody(body) {
   // (a page marks the lines that say who said it, and a chapter the speech
@@ -305,6 +388,7 @@ document.addEventListener('selectionchange', () => {
 
 function syncChapter(body, chId) {
   markDialogueOpening(body);
+  if (healSceneIds(body)) refreshSceneList(chId, body); // a new *** or a moved one
   chapterHTML[chId] = captureBody(body);
   wordCache[chId] = null;
   scheduleChapterSave(chId);

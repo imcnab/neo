@@ -99,7 +99,7 @@ describe('RTF to Markdown', () => {
     assert.equal(rtfToMarkdown(rtf("caf\\'e9 \\'93hi\\'94 \\uc0\\u8212  end")), 'café “hi” — end\n');
   });
   test('escapes what would read as structure, never the italics', () => {
-    assert.equal(rtfToMarkdown(paras('1. first', '# not a heading', '- not a list', '*not a list either*')), '\\1. first\n\n\\# not a heading\n\n\\- not a list\n\n*not a list either*\n');
+    assert.equal(rtfToMarkdown(paras('1. first', '# not a heading', '- not a list', '*not a list either*')), '1\\. first\n\n\\# not a heading\n\n\\- not a list\n\n*not a list either*\n');
   });
   test('a Cocoa list item stays a paragraph with an escaped dash', () => {
     const body = '{\\listtext\t\\uc0\\u8259 \t}one\\\n{\\listtext\t\\uc0\\u8259 \t}two';
