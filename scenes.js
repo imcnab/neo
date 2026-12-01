@@ -348,7 +348,34 @@
     return seen.map((what) => `A scene file can't hold ${what} yet.`);
   }
 
-  const api = { sceneToMd, mdToSceneHtml, normalizeSceneHtml, sceneProblems };
+  /*  CHAPTERS  */
+
+  // A chapter as the window holds it, cut at its scene breaks: [{ id, html }],
+  // the first with id null (the chapter's first scene, which has no break).
+  const BREAK = /<p\b[^>]*\bclass="[^"]*\bscene-break\b[^"]*"[^>]*>[\s\S]*?<\/p>/g;
+  function splitChapter(html) {
+    const src = String(html || '');
+    const segs = [];
+    let at = 0;
+    let id = null;
+    for (const m of src.matchAll(BREAK)) {
+      segs.push({ id, html: src.slice(at, m.index) });
+      const d = / data-scene="([^"]*)"/.exec(m[0]);
+      id = d ? d[1] : '';
+      at = m.index + m[0].length;
+    }
+    segs.push({ id, html: src.slice(at) });
+    return segs;
+  }
+  const breakHtml = (id) => `<p class="scene-break" data-scene="${id}">***</p>`;
+  // The chapter as it would read back from its scene files: what two
+  // versions of a chapter are compared by, so the window's own markup (a
+  // span the engine left, a mark for the screen) is never taken for news.
+  function canonicalChapter(html) {
+    return splitChapter(html).map((s, k) => (k ? breakHtml(s.id) : '') + mdToSceneHtml(sceneToMd(s.html))).join('');
+  }
+
+  const api = { sceneToMd, mdToSceneHtml, normalizeSceneHtml, sceneProblems, splitChapter, canonicalChapter, breakHtml };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.NeoScenes = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -15,11 +15,18 @@ async function openBook(bookId) {
   const gen = ++openGeneration;
   const meta = await window.neo.readBookMeta(bookId);
   if (!meta || gen !== openGeneration) return;
+  // a book of scene files needs the desktop (Pocket reads chapter files only)
+  if (IS_POCKET && meta.storage === 'scenes-md') {
+    toast(t('This book is kept as scene files, which NEO Pocket can’t open yet. Open it on your computer.'), 6000);
+    return;
+  }
   const html = {};
   for (const chId of meta.chapterOrder) {
     html[chId] = await window.neo.readChapter(bookId, chId);
     if (gen !== openGeneration) return;
   }
+  // (and each scene's title, type and status, for the cards and the binder)
+  const sceneMetaRead = meta.storage === 'scenes-md' && window.neo.listSceneMeta ? await window.neo.listSceneMeta(bookId) : {};
   const sideStickies = await window.neo.readJSON(bookId, 'stickies', []);
   const sideDarlings = await window.neo.readJSON(bookId, 'darlings', []);
   if (gen !== openGeneration) return;
@@ -32,6 +39,7 @@ async function openBook(bookId) {
   currentChapterId = null; // never carry a chapter reference across books
   undoStack = []; redoStack = [];
   chapterHTML = html;
+  sceneMeta = sceneMetaRead || {};
   savedHTML = { ...html };
   for (const chId of Object.keys(html)) knowDisk(bookId, chId, html[chId]);
   diskStamps = {};
@@ -200,6 +208,7 @@ function renderChapters() {
       if (SP_HEAD_RE.test(line.textContent)) line.classList.add('sp-heading');
     }
     markDialogueOpening(body);
+    paintSceneTypes(chId, body); // a book of scene files: an epigraph set apart
     if (PAGE_PROMPTS[kind]) {
       body.dataset.ph = PAGE_PROMPTS[kind]();
       const blank = () => body.classList.toggle('blank', !body.textContent.trim());

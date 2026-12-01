@@ -2464,3 +2464,9 @@ html:lang(ko) :is(#aux-paper h2, .pen-slot, .shelf-label, .shelf-bound-mark, .pt
   .side-cards-title, .side-card-head, .notes-part, .ns-label, #notes-up, #notes-outline b) {
   letter-spacing: 0.04em;
 }
+
+/* A book of scene files: a scene of its own type (an epigraph, say) set
+   apart on the page. The mark (data-stype) is the screen's, never saved. */
+.chapter-body p[data-stype="epigraph"] { font-style: italic; margin-left: 2.5em; margin-right: 2.5em; text-indent: 0; }
+.chapter-body p[data-stype]:not([data-stype="epigraph"]) { margin-left: 1.25em; }
+.ob-type { margin-left: 0.5em; font-size: 0.75em; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.6; }

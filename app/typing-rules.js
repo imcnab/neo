@@ -99,6 +99,71 @@ function refreshSceneList(chId, body) {
     scheduleMetaSave();
   }
 }
+// each scene's metadata (scenes/<id>.meta.json: title, type, status…), read at open
+let sceneMeta = {};
+// a chapter's HTML as it reads back from its scene files (scenes.js)
+const canonChapter = (html) => (window.NeoScenes ? NeoScenes.canonicalChapter(html) : html);
+// the same chapter, whatever markup the window added?
+const sameChapterText = (a, b) => a === b || (sceneBook() && canonChapter(a) === canonChapter(b));
+// another device's copy of a chapter kept as a chapter of its own: its
+// scenes are new scenes (their own ids and files), never the originals'
+function freshSceneCopy(html, twinId) {
+  if (!sceneBook()) return html;
+  setFirstScene(twinId, newSceneId());
+  return healSceneIdsHtml(String(html || '').replace(/ data-scene="[^"]*"/g, ''));
+}
+// what a save of a book of scene files says back: a scene no chapter
+// holds any more had its file moved to archive/removed; when its words are
+// nowhere else in the book they go to Darlings, and the writer is told.
+// What a scene file couldn't hold is said once.
+const sceneProblemsSaid = new Set();
+async function afterSceneWrite(chId, r) {
+  if (!r || typeof r !== 'object' || !book) return;
+  const here = book.chapterOrder.map((c) => chapterHTML[c] || '').join('') + (book.looseCards || []).map((c) => c.html || '').join('') + darlings.map((d) => d.html || '').join('');
+  let kept = 0;
+  for (const gone of r.removed || []) {
+    if (!gone.words || !wordsBeyond(gone.html, here)) continue;
+    const holder = document.createElement('div');
+    holder.innerHTML = gone.html;
+    darlings.unshift({
+      id: 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      html: gone.html,
+      text: [...holder.children].map((p) => p.textContent).join('\n\n').slice(0, 2000),
+      chapterId: chId,
+      chapterLabel: (sceneMeta[gone.id] && sceneMeta[gone.id].title) || chapterName(chId),
+      date: new Date().toISOString()
+    });
+    kept++;
+  }
+  if (kept) {
+    try { await writeSidecar(book.id, 'darlings', darlings); } catch (err) { window.neo.logError('scene to darlings: ' + (err && err.message || err)); }
+    toast(kept === 1 ? t('A scene left the book. Its words are in Darlings.') : t('{n} scenes left the book. Their words are in Darlings.', { n: kept }), 6000);
+  }
+  for (const p of r.problems || []) {
+    if (sceneProblemsSaid.has(p)) continue;
+    sceneProblemsSaid.add(p);
+    toast(t('{problem} The words are saved without it.', { problem: p }), 8000);
+  }
+}
+// a scene's type (scene, epigraph, interlude, letter… any the writer names)
+const sceneTypeOf = (id) => ((sceneMeta[id] && sceneMeta[id].type) || 'scene');
+const sceneTypeLabel = (type) => {
+  const def = (book && book.sceneTypes && book.sceneTypes[type]) || null;
+  return (def && def.label) || type.charAt(0).toUpperCase() + type.slice(1);
+};
+// A scene of another type is set apart on the page by a mark on its
+// paragraphs (data-stype, styled in styles.css), for the screen only:
+// captureBody leaves it out, so it never reaches the text.
+function paintSceneTypes(chId, body) {
+  if (!sceneBook() || !body) return;
+  let id = firstSceneId(chId);
+  for (const el of body.children) {
+    if (el.classList.contains('scene-break')) { id = el.dataset.scene; continue; }
+    const type = id ? sceneTypeOf(id) : 'scene';
+    if (type === 'scene') { if (el.hasAttribute('data-stype')) el.removeAttribute('data-stype'); }
+    else if (el.dataset.stype !== type) el.dataset.stype = type;
+  }
+}
 const sceneIdsSeen = new WeakMap(); // body -> the ids it had when last healed
 function sceneIdTakenElsewhere(id, body) {
   for (const b of document.querySelectorAll(`#chapters p.scene-break[data-scene="${CSS.escape(id)}"]`)) if (!body.contains(b)) return true;
@@ -145,7 +210,7 @@ function captureBody(body) {
   // after a scene break, for the screen only)
   // (and a script's page breaks, (CONT'D) and suggestions)
   return dropJunkSpans(body.innerHTML).replace(/<(b|i|em|strong|u|s|strike|sub|sup)\s+style="[^"]*"/g, '<$1').replace(/<p\b[^>]*>/g, (tag) => tag.replace(/ data-(?:attr|speech|first|walk|fnopen)=""/g, '')
-    .replace(/ data-(?:pg|fill|contd|ghost|ghost-empty|sp-paste|scene-note)(?:="[^"]*")?/g, ''));
+    .replace(/ data-(?:pg|fill|contd|ghost|ghost-empty|sp-paste|scene-note|stype)(?:="[^"]*")?/g, ''));
 }
 
 // The engine's style spans (stripJunkSpans), left out of what's saved. A
@@ -388,7 +453,7 @@ document.addEventListener('selectionchange', () => {
 
 function syncChapter(body, chId) {
   markDialogueOpening(body);
-  if (healSceneIds(body)) refreshSceneList(chId, body); // a new *** or a moved one
+  if (healSceneIds(body)) { refreshSceneList(chId, body); paintSceneTypes(chId, body); } // a new *** or a moved one
   chapterHTML[chId] = captureBody(body);
   wordCache[chId] = null;
   scheduleChapterSave(chId);
