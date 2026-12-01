@@ -220,6 +220,12 @@ function newSceneAfter(chId, id) {
 document.addEventListener('keydown', (e) => {
   if (!sceneBook() || !book || currentTab !== 'manuscript') return;
   const mode = sceneViewMode();
+  // a caret just put into a hidden scene (by a find, a card, a script):
+  // that scene comes up before the key lands, so nothing is typed out of sight
+  if (mode !== 'book') {
+    const s = getSelection();
+    if (s.rangeCount) sceneShowNode(s.anchorNode);
+  }
   // ⌥⌘↓ / ⌥⌘↑ (Ctrl+Alt off the Mac): the next or previous scene
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.altKey && (IS_MAC ? e.metaKey : e.ctrlKey) && !e.shiftKey) {
     e.preventDefault();
@@ -295,6 +301,15 @@ document.addEventListener('selectionchange', () => {
   if (!here || !here.id) return;
   currentScene = here;
   applySceneView();
+  // a hidden page can't take the focus: whatever tried to put the caret
+  // there gets it now that the scene is up
+  const body = el.closest('.chapter-body');
+  if (body && document.activeElement !== body && !document.activeElement.closest('#searchbar')) {
+    const r = sel.getRangeAt(0).cloneRange();
+    body.focus({ preventScroll: true });
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
   const target = el.closest('#chapters .chapter-body > *');
   if (target) target.scrollIntoView({ block: 'center' });
 });
