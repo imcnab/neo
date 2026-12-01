@@ -17,7 +17,10 @@ contextBridge.exposeInMainWorld('neo', {
 
   readChapter: (bookId, chId) => ipcRenderer.invoke('chapter:read', bookId, chId),
   chapterStamps: (bookId) => ipcRenderer.invoke('chapter:stamps', bookId),
-  writeChapter: (bookId, chId, html, expected) => ipcRenderer.invoke('chapter:write', bookId, chId, html, expected),
+  writeChapter: (bookId, chId, html, expected, opts) => ipcRenderer.invoke('chapter:write', bookId, chId, html, expected, opts),
+  listSceneMeta: (bookId) => ipcRenderer.invoke('scene:listMeta', bookId),
+  readSceneMeta: (bookId, sceneId) => ipcRenderer.invoke('scene:readMeta', bookId, sceneId),
+  writeSceneMeta: (bookId, sceneId, changes) => ipcRenderer.invoke('scene:writeMeta', bookId, sceneId, changes),
   deleteChapter: (bookId, chId) => ipcRenderer.invoke('chapter:delete', bookId, chId),
 
   readAux: (bookId, name) => ipcRenderer.invoke('aux:read', bookId, name),

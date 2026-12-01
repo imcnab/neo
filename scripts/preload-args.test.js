@@ -34,5 +34,8 @@ test('writeAux forwards the expected base to aux:write', () => {
 test('writeChapter forwards the expected stamp to chapter:write', () => {
   const { api, calls } = loadPreload();
   api.writeChapter('b', 'c1', '<p>x</p>', 'stamp');
-  assert.deepStrictEqual(calls[0], ['chapter:write', 'b', 'c1', '<p>x</p>', 'stamp']);
+  assert.deepStrictEqual(calls[0], ['chapter:write', 'b', 'c1', '<p>x</p>', 'stamp', undefined]);
+  // and a book of scene files' options (the chapter's first scene)
+  api.writeChapter('b', 'c1', '<p>x</p>', 'stamp', { firstScene: 'sc-1' });
+  assert.deepStrictEqual(calls[1], ['chapter:write', 'b', 'c1', '<p>x</p>', 'stamp', { firstScene: 'sc-1' }]);
 });

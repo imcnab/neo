@@ -279,14 +279,17 @@ function persistChapter(chId, html) {
   // device wrote it since, the write stops and hands that text back, which
   // is kept as its own chapter before this device's words go on
   const run = async () => {
-    let r = await window.neo.writeChapter(bookId, chId, html, diskKnown[key]);
+    // (a book of scene files: the chapter's first scene id goes along)
+    const opts = () => (sceneBook() && book.id === bookId ? { firstScene: firstSceneId(chId) } : undefined);
+    let r = await window.neo.writeChapter(bookId, chId, html, diskKnown[key], opts());
     for (let tries = 0; r && typeof r.conflict === 'string' && tries < 3; tries++) {
       knowDisk(bookId, chId, r.conflict);
       if (worthKeeping(bookId, chId, r.conflict, html)) await keepOtherDeviceVersion(bookId, chId, r.conflict);
-      r = await window.neo.writeChapter(bookId, chId, html, r.conflict);
+      r = await window.neo.writeChapter(bookId, chId, html, r.conflict, opts());
     }
     if (r && typeof r.conflict === 'string') throw new Error('chapter keeps changing on disk');
     knowDisk(bookId, chId, html);
+    if (r && typeof r === 'object' && book && book.id === bookId) await afterSceneWrite(chId, r);
     return r;
   };
   const p = (chapterChain[key] || Promise.resolve()).catch(() => {}).then(run);
@@ -330,6 +333,7 @@ async function keepOtherDeviceVersion(bookId, chId, disk) {
     book.chapterOrder.splice(idx < 0 ? book.chapterOrder.length : idx + 1, 0, twinId);
     book.chapterTitles = book.chapterTitles || {};
     book.chapterTitles[twinId] = twinChapterTitle(book.chapterTitles[chId]);
+    disk = freshSceneCopy(disk, twinId);
     chapterHTML[twinId] = disk;
     wordsFromDisk(); // the other device's copy is not today's writing (#345)
     await persistChapter(twinId, disk);
@@ -379,6 +383,7 @@ function metaSig(m) {
   const c = {};
   for (const k of Object.keys(m).sort()) {
     if (k === 'lastPosition' || k === 'modified' || k === 'wordCount' || k === 'dailyCounts') continue; // bookkeeping, not the book
+    if (k === 'chapters') continue; // a book of scene files: the scene lists travel with the chapters (their stamps)
     const v = m[k];
     if (v === undefined || v === null || v === '') continue;
     if (typeof v === 'object' && Object.keys(v).length === 0) continue;
@@ -1319,7 +1324,8 @@ async function refreshFromDisk() {
       if (typeof disk !== 'string') continue;
       if (disk === '' && savedHTML[chId]) continue; // unreadable or still downloading: not a change
       if (stamps) diskStamps[chId] = st; // seen; a file not read stays on the list
-      if (disk === savedHTML[chId]) continue;
+      if (sameChapterText(disk, savedHTML[chId])) continue; // (a book of scene files reads back in its own markup)
+      if (sceneBook() && meta.chapters && meta.chapters[chId]) book.chapters[chId] = meta.chapters[chId]; // its scene list, as the files have it
       if (chapterHTML[chId] === savedHTML[chId]) {
         // A copy with nothing new in it, only fewer words, is an older copy
         // coming back (or text cut on the other device): the page's version
@@ -1354,8 +1360,9 @@ async function refreshFromDisk() {
         book.chapterOrder.splice(idx + 1, 0, twinId);
         book.chapterTitles = book.chapterTitles || {};
         book.chapterTitles[twinId] = twinChapterTitle(book.chapterTitles[chId]);
-        chapterHTML[twinId] = disk;
-        persistChapter(twinId, disk);
+        const twin = freshSceneCopy(disk, twinId);
+        chapterHTML[twinId] = twin;
+        persistChapter(twinId, twin);
         persistChapter(chId);
         scheduleMetaSave();
         conflicts++;

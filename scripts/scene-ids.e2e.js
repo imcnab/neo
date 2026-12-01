@@ -79,26 +79,34 @@ test('a book of chapter files gets no scene ids', async () => {
   await saved();
   const dir = path.join(tmp, 'NEO Library', await js('book.id'));
   assert.ok(!fs.readFileSync(path.join(dir, 'chapters', C1 + '.html'), 'utf8').includes('data-scene'));
-  // (the book becomes one of scene files for the rest of the tests, as an import makes it)
-  await js(`(() => {
-    book.storage = 'scenes-md';
-    book.chapters = { [${JSON.stringify(C1)}]: { title: 'One', scenes: ['sc-firstone'] }, [${JSON.stringify(C2)}]: { title: 'Two', scenes: ['sc-firsttwo'] } };
-    saveMeta();
-  })()`);
-  await tick(300);
+  // the rest of the tests use a book of scene files, as an import makes one
+  const sdir = path.join(tmp, 'NEO Library', 'book-scene-ids');
+  fs.mkdirSync(path.join(sdir, 'scenes'), { recursive: true });
+  fs.writeFileSync(path.join(sdir, 'scenes', 'sc-firstone.md'), 'The first scene of chapter one.\n');
+  fs.writeFileSync(path.join(sdir, 'scenes', 'sc-oneb.md'), 'The second scene of chapter one.\n');
+  fs.writeFileSync(path.join(sdir, 'scenes', 'sc-firsttwo.md'), 'The first scene of chapter two.\n');
+  fs.writeFileSync(path.join(sdir, 'book.json'), JSON.stringify({
+    id: 'book-scene-ids', title: 'Scene Ids', author: 'Test', storage: 'scenes-md', chapterOrder: ['ch-1', 'ch-2'],
+    chapters: { 'ch-1': { title: 'One', scenes: ['sc-firstone', 'sc-oneb'] }, 'ch-2': { title: 'Two', scenes: ['sc-firsttwo'] } },
+    tabNames: { notes: 'Notes', outline: 'Outline' }
+  }));
+  await js(`(async () => { await backToShelf(); library.shelves[0].bookIds.push('book-scene-ids'); await openBook('book-scene-ids'); })()`);
+  await tick(500);
+  [C1, C2] = await order();
 });
 
 test('a break typed in a book of scene files carries a scene id, on the page and on disk', async () => {
-  // the earlier break heals on the next save
-  await newSceneAtEnd(C1, 'Second');
+  await newSceneAtEnd(C1, 'Third');
   await saved();
   const ids = await breakIds(C1);
   assert.equal(ids.length, 2);
   for (const id of ids) assert.match(id, /^sc-/);
   assert.notEqual(ids[0], ids[1]);
   const dir = path.join(tmp, 'NEO Library', await js('book.id'));
-  const html = fs.readFileSync(path.join(dir, 'chapters', C1 + '.html'), 'utf8');
-  for (const id of ids) assert.ok(html.includes(`data-scene="${id}"`), 'saved with the id');
+  const disk = JSON.parse(fs.readFileSync(path.join(dir, 'book.json'), 'utf8')).chapters[C1].scenes;
+  assert.deepEqual(disk, ['sc-firstone', ...ids], 'book.json lists them');
+  for (const id of ids) assert.ok(fs.existsSync(path.join(dir, 'scenes', id + '.md')), 'each with a file of its own');
+  assert.equal(ids[0], 'sc-oneb', 'a scene read from disk keeps its id');
   assert.deepEqual(await sceneList(C1), ['sc-firstone', ...ids], 'book.chapters lists the scenes');
 });
 

@@ -531,6 +531,17 @@ function sectionCard(chId, seg, segIdx, letterIdx) {
   letter.className = 'ob-letter';
   letter.textContent = secLetter(letterIdx);
   head.appendChild(letter);
+  // a book of scene files: the scene's own type, when it isn't a plain scene
+  if (seg.scene) {
+    cell.dataset.scene = seg.scene;
+    const type = sceneTypeOf(seg.scene);
+    if (type !== 'scene') {
+      const tag = document.createElement('span');
+      tag.className = 'ob-type';
+      tag.textContent = sceneTypeLabel(type);
+      head.appendChild(tag);
+    }
+  }
   if (seg.flag) head.appendChild(cardFlag());
   const text = document.createElement('div');
   text.className = 'ob-text';

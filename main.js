@@ -66,6 +66,8 @@ function writeSettings(obj) {
 // settings.json. First launch follows the system language when NEO has it.
 // ---------------------------------------------------------------------------
 const NeoI18n = require('./i18n.js');
+// a book of scene files (book.json "storage": "scenes-md"): the chapter handlers' other half
+const sceneStore = require('./scene-store.js');
 const { t } = NeoI18n;
 const LOCALES_DIR = path.join(__dirname, 'locales');
 let uiLanguage = 'en';
@@ -1047,8 +1049,18 @@ ipcMain.handle('book:readMeta', (_e, bookId) => {
   const dir = bookDir(bookId);
   // a book.json iCloud never brings down is a book that's there, just not
   // here yet: null, as for the older ".icloud" stand-in below
-  return afterLocal([path.join(dir, 'book.json')], () => readBookMeta(bookId), () => null);
+  return afterLocal([path.join(dir, 'book.json')], () => sceneStore.metaForWindow(readBookMeta(bookId)), () => null);
 });
+
+// Is this a book of scene files? (Its chapters are scenes/*.md, read and
+// written through scene-store.js; see "Books of scene files" in AGENTS.md.)
+const sceneIo = { readJSON, writeJSON, writeFile: writeFileDurable, log: logError };
+function isSceneBookDir(bookId) {
+  let file;
+  try { file = path.join(bookDir(bookId), 'book.json'); } catch { return false; } // (a bad name fails where it's used)
+  if (isCloudOnly(file)) return false;
+  return sceneStore.isSceneBook(parseJSONFile(file));
+}
 function readBookMeta(bookId) {
   const dir = bookDir(bookId);
   const meta = readJSON(path.join(dir, 'book.json'), null);
@@ -1076,7 +1088,14 @@ ipcMain.handle('book:writeMeta', (_e, bookId, meta, known) => {
     if (unseen.length) return { unseen };
   }
   meta.modified = new Date().toISOString();
-  writeJSON(file, meta);
+  // a book of scene files: the scene lists are chapter:write's to keep (it
+  // writes them with the scene files); the window's copy may run ahead of
+  // the files, so the disk's lists stand
+  if (sceneStore.isSceneBook(meta)) {
+    const disk = isCloudOnly(file) ? null : parseJSONFile(file);
+    if (disk && disk.chapters && typeof disk.chapters === 'object') meta.chapters = disk.chapters;
+  }
+  writeJSON(file, sceneStore.metaFromWindow(meta));
   writeCatalog();
   return meta.modified;
 });
@@ -1098,6 +1117,7 @@ function unseenChapters(file, known) {
 // because sync tools hand over the other device's mtime, and on disks that
 // keep whole seconds two saves a second apart would otherwise look the same.
 ipcMain.handle('chapter:stamps', (_e, bookId) => {
+  if (isSceneBookDir(bookId)) return sceneStore.chapterStamps(bookDir(bookId), sceneIo);
   const out = {};
   try {
     const dir = path.join(bookDir(bookId), 'chapters');
@@ -1113,6 +1133,7 @@ ipcMain.handle('chapter:stamps', (_e, bookId) => {
 });
 
 ipcMain.handle('chapter:read', (_e, bookId, chapterId) => {
+  if (isSceneBookDir(bookId)) return sceneStore.readChapter(bookDir(bookId), libName(chapterId), sceneIo);
   const file = path.join(bookDir(bookId), 'chapters', libName(chapterId) + '.html');
   const read = () => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
   // (one iCloud never brings down reads as empty, like a missing file; a
@@ -1125,7 +1146,15 @@ ipcMain.handle('chapter:read', (_e, bookId, chapterId) => {
 // if only formatting, order or a deletion changed), nothing is written: the
 // window is handed that text to keep as its own chapter first, so neither
 // version is lost to a save that happened before the next look at the disk.
-ipcMain.handle('chapter:write', (_e, bookId, chapterId, html, expected) => {
+// A book of scene files writes each changed scene to its own file instead
+// (scene-store.js; `opts.firstScene` is the chapter's first scene id), and
+// answers what it wrote, any scene no chapter holds any more (archived, its
+// words handed back for Darlings), and what a scene file couldn't hold.
+ipcMain.handle('chapter:write', (_e, bookId, chapterId, html, expected, opts) => {
+  if (isSceneBookDir(bookId)) {
+    return sceneStore.writeChapter(bookDir(bookId), libName(chapterId), html, expected,
+      { firstScene: opts && opts.firstScene, diverged: chapterDiverged }, sceneIo);
+  }
   const dir = path.join(bookDir(bookId), 'chapters');
   const file = path.join(dir, libName(chapterId) + '.html');
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -1152,9 +1181,23 @@ function chapterDiverged(cur, expected, html) {
 }
 
 ipcMain.handle('chapter:delete', (_e, bookId, chapterId) => {
+  if (isSceneBookDir(bookId)) return sceneStore.deleteChapter(bookDir(bookId), libName(chapterId), {}, sceneIo);
   const file = path.join(bookDir(bookId), 'chapters', libName(chapterId) + '.html');
   if (fs.existsSync(file)) fs.unlinkSync(file);
   return true;
+});
+
+// A scene's metadata (scenes/<id>.meta.json): title, type, status,
+// synopsis, notes, and whatever else the importer or a later phase keeps
+// there. A write merges into what's on disk and is skipped when nothing changed.
+ipcMain.handle('scene:readMeta', (_e, bookId, sceneId) => {
+  if (!sceneStore.safeId(sceneId)) throw new Error('Invalid scene id');
+  return sceneStore.readSceneMeta(bookDir(bookId), sceneId, sceneIo);
+});
+ipcMain.handle('scene:listMeta', (_e, bookId) => sceneStore.listSceneMeta(bookDir(bookId), sceneIo));
+ipcMain.handle('scene:writeMeta', (_e, bookId, sceneId, changes) => {
+  if (!sceneStore.safeId(sceneId)) throw new Error('Invalid scene id');
+  return sceneStore.writeSceneMeta(bookDir(bookId), sceneId, changes, sceneIo);
 });
 
 // A notes or outline page (aux:*): the same revision contract as chapters.
