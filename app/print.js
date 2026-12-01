@@ -2152,6 +2152,10 @@ window.neo.onMenu(async (msg) => {
   if (msg.type === 'import') importBooks();
   if (msg.type === 'importChapters') importChapters();
   if (msg.type === 'importScrivener') importScrivenerProject();
+  if (msg.type === 'syncDialog') syncDialog();
+  if (msg.type === 'backupNow') backupNow();
+  if (msg.type === 'syncStatus') paintSyncDot(msg.status);
+  if (msg.type === 'toast' && msg.text) toast(msg.text, 6000);
   if (msg.type === 'stats') openStats();
   if (msg.type === 'chapterStep') gotoChapter(msg.value);
   if (msg.type === 'writingStyle') {

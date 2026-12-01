@@ -41,6 +41,11 @@ if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-di
 // in a throwaway folder there, and never write into a writer's real library)
 let LIBRARY_DIR = path.join((() => { try { return app.getPath('documents'); } catch { return path.join(os.homedir(), 'Documents'); } })(), 'NEO Library');
 let LIBRARY_FILE = path.join(LIBRARY_DIR, 'library.json');
+// sync's own state (see SYNC below), here because every write tells it
+let syncActive = false; // sync is on for this library (set at launch and by File → Sync…)
+let syncQuietTimer = null;
+let syncQuitting = false;
+let syncQuitDone = false;
 // npm run try (scripts/try.js): NEO from source with settings of its own,
 // which point it at the throwaway copy of the library that script made, so
 // a trial never touches the real library (and runs beside the real NEO)
@@ -729,6 +734,7 @@ function renameIntoPlace(from, to) {
 }
 
 function writeFileDurable(file, data) {
+  noteLibraryWrite(file);
   const tmp = file + '.tmp';
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
   const fd = fs.openSync(tmp, 'w');
@@ -2522,6 +2528,269 @@ ipcMain.handle('import:scrivener', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Sync (sync.js): the library kept in git, between this computer and the
+// other one, plus a bundle of its whole history in an off-site folder.
+// Per machine, in settings.json: { sync: { on, remote, offsite, device,
+// label } }. The remote's address lives only there, never in the library.
+//
+// When: after saves settle (no write for 2 minutes), when the window loses
+// the focus or hides, and on quit: commit, then push. At launch and on
+// return after 5 minutes away, the window flushes its saves and asks for a
+// pull (sync:pull). Git's own output goes to the error log, never a popup.
+// ---------------------------------------------------------------------------
+const syncLib = require('./sync.js');
+const SYNC_QUIET_MS = 2 * 60 * 1000;
+const SYNC_QUIT_LIMIT_MS = 10 * 1000;
+const BUNDLE_EVERY_MS = 24 * 60 * 60 * 1000;
+const UNBUNDLED_WORRY_MS = 3 * 24 * 60 * 60 * 1000;
+function syncSettings() { return readSettings().sync || {}; }
+function syncDevice() {
+  const s = syncSettings();
+  return s.device || os.hostname().replace(/\.local$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'this-computer';
+}
+function syncOn() {
+  const s = syncSettings();
+  return !!s.on && syncLib.isRepo(LIBRARY_DIR);
+}
+let syncChain = Promise.resolve();
+const syncSerial = (fn) => { const p = syncChain.catch(() => {}).then(fn); syncChain = p; return p; };
+const syncStatus = { state: 'off', note: '', lastBundle: null, others: [] };
+function sendSyncStatus() { sendToWindow({ type: 'syncStatus', status: { ...syncStatus } }); }
+async function refreshSyncStatus(extra) {
+  if (!syncOn()) { Object.assign(syncStatus, { state: 'off', note: '' }); sendSyncStatus(); return; }
+  const s = syncSettings();
+  try {
+    const waiting = await syncLib.unpushed(LIBRARY_DIR);
+    const last = syncLib.lastBundle(LIBRARY_DIR);
+    const unb = await syncLib.unbundled(LIBRARY_DIR);
+    syncStatus.lastBundle = last ? last.at : null;
+    syncStatus.others = syncLib.otherDevices(LIBRARY_DIR, syncDevice()).filter((d) => d.open).map((d) => d.label);
+    const offsiteGone = s.offsite && !fs.existsSync(s.offsite);
+    const stale = unb.oldest && Date.now() - unb.oldest.getTime() > UNBUNDLED_WORRY_MS;
+    if (extra && extra.error) Object.assign(syncStatus, { state: 'attention', note: extra.error });
+    else if (offsiteGone) Object.assign(syncStatus, { state: 'attention', note: t('The off-site backup folder can’t be found. Is Proton Drive running?') });
+    else if (stale) Object.assign(syncStatus, { state: 'attention', note: t('Changes from more than 3 days ago aren’t in an off-site backup yet.') });
+    else if (waiting) Object.assign(syncStatus, { state: 'waiting', note: t('{n} saved changes are waiting to reach the other computer.', { n: waiting }) });
+    else Object.assign(syncStatus, { state: 'synced', note: '' });
+  } catch (err) {
+    logError('sync status', err);
+    Object.assign(syncStatus, { state: 'attention', note: String(err.message || err) });
+  }
+  sendSyncStatus();
+}
+
+// a bundle when one is due: after new commits, if the newest is a day old
+async function bundleIfDue(force) {
+  const s = syncSettings();
+  if (!s.offsite || !syncOn()) return null;
+  const last = syncLib.lastBundle(LIBRARY_DIR);
+  if (!force && last && Date.now() - Date.parse(last.at) < BUNDLE_EVERY_MS) return null;
+  return syncLib.bundle(LIBRARY_DIR, s.offsite);
+}
+
+// commit what's saved, push it, and (once a day) bundle it
+function syncCommit(reason) {
+  if (!syncOn()) return Promise.resolve(null);
+  return syncSerial(async () => {
+    let error = null;
+    try {
+      const id = await syncLib.commit(LIBRARY_DIR);
+      if (await syncLib.unpushed(LIBRARY_DIR)) await syncLib.push(LIBRARY_DIR);
+      if (id) await bundleIfDue(false).catch((err) => { logError('sync bundle', err); });
+      return id;
+    } catch (err) {
+      logError('sync ' + reason, err);
+      error = t('Sync needs attention: {error}', { error: String(err.message || err).split('\n')[0] });
+      return null;
+    } finally {
+      await refreshSyncStatus(error ? { error } : null);
+    }
+  });
+}
+
+function noteLibraryWrite(file) {
+  if (!syncActive || syncQuitting || !file || !String(file).startsWith(LIBRARY_DIR + path.sep)) return;
+  clearTimeout(syncQuietTimer);
+  syncQuietTimer = setTimeout(() => { if (syncOn()) syncCommit('pause'); }, SYNC_QUIET_MS);
+  if (syncQuietTimer.unref) syncQuietTimer.unref();
+}
+// the window losing the focus or hiding: its saves land, then a commit
+let syncAwaySince = 0;
+function syncOnBlur() {
+  syncAwaySince = Date.now();
+  if (!syncActive) return;
+  setTimeout(() => syncCommit('blur'), 3000).unref?.();
+}
+
+// the library's cloud folder, if any: sync.js knows the folders by name,
+// and on the Mac, Documents and Desktop are iCloud's when "Desktop &
+// Documents Folders" is on (they keep their names)
+function libraryCloud() {
+  const named = syncLib.cloudFolder(LIBRARY_DIR);
+  if (named || process.platform !== 'darwin') return named;
+  const home = os.homedir();
+  const icloudDocs = path.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs');
+  for (const top of ['Documents', 'Desktop']) {
+    if ((LIBRARY_DIR + path.sep).startsWith(path.join(home, top) + path.sep) && fs.existsSync(path.join(icloudDocs, top))) return 'iCloud Drive (Desktop & Documents)';
+  }
+  return null;
+}
+
+function syncOtherLabel() {
+  const others = syncLib.otherDevices(LIBRARY_DIR, syncDevice());
+  return others.length ? others[0].label : t('the other computer');
+}
+
+// a pull, the window's saves already flushed: { changed, conflicts } or { offline }
+ipcMain.handle('sync:pull', (_e, why) => {
+  if (!syncOn()) return { off: true };
+  return syncSerial(async () => {
+    let error = null;
+    try {
+      const s = syncSettings();
+      if (why === 'launch') syncLib.heartbeat(LIBRARY_DIR, syncDevice(), s.label || syncDevice(), { open: true });
+      const r = await syncLib.pull(LIBRARY_DIR, { device: syncDevice(), other: syncOtherLabel() });
+      if (r.conflicts) logError('sync', new Error('kept both versions of: ' + r.conflicts.kept.join(', ')));
+      if (!r.offline && (await syncLib.unpushed(LIBRARY_DIR))) await syncLib.push(LIBRARY_DIR);
+      if (why === 'launch') setTimeout(() => { syncSerial(() => bundleIfDue(false)).catch((err) => logError('sync bundle', err)).finally(() => refreshSyncStatus()); }, 2 * 60 * 1000).unref?.();
+      return { changed: r.changed || [], conflicts: r.conflicts ? r.conflicts.twins.length : 0, offline: !!r.offline };
+    } catch (err) {
+      logError('sync pull', err);
+      error = t('Sync needs attention: {error}', { error: String(err.message || err).split('\n')[0] });
+      return { error };
+    } finally {
+      await refreshSyncStatus(error ? { error } : null);
+    }
+  });
+});
+ipcMain.handle('sync:away', () => Date.now() - (syncAwaySince || Date.now()));
+ipcMain.handle('sync:status', async () => { await refreshSyncStatus(); return { ...syncStatus }; });
+
+// File → Sync…: what the dialog needs to say
+ipcMain.handle('sync:info', async () => {
+  const s = syncSettings();
+  const name = path.basename(LIBRARY_DIR).replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'library';
+  return {
+    git: await syncLib.gitAvailable(),
+    cloud: libraryCloud(),
+    on: !!s.on,
+    remote: s.remote || '',
+    offsite: s.offsite || '',
+    label: s.label || '',
+    keepsHere: !!s.keepsHere,
+    hereBare: path.join(os.homedir(), 'Writing', name + '.git'),
+    platform: process.platform
+  };
+});
+ipcMain.handle('sync:chooseOffsite', async () => {
+  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: t('Choose the off-site backup folder'), properties: ['openDirectory', 'createDirectory'] });
+  return canceled || !filePaths.length ? null : filePaths[0];
+});
+// turn sync on (or change it, or off). keepsHere: this computer holds the
+// bare repository the other one pushes to.
+ipcMain.handle('sync:apply', async (_e, opts) => {
+  const o = opts || {};
+  const s = syncSettings();
+  if (!o.on) {
+    writeSettings({ ...readSettings(), sync: { ...s, on: false } });
+    syncActive = false;
+    await refreshSyncStatus();
+    return { ok: true };
+  }
+  if (!(await syncLib.gitAvailable())) return { error: t('Git isn’t installed on this computer.') };
+  const cloud = libraryCloud();
+  if (cloud) return { error: t('The library is inside {cloud}, which would damage the history git keeps. Move it out first (File → Library Folder…).', { cloud }) };
+  let remote = String(o.remote || '').trim();
+  try {
+    if (o.keepsHere) {
+      remote = String(o.hereBare || '').trim();
+      if (!remote) return { error: t('Choose where the shared copy goes.') };
+      await syncLib.createBare(remote);
+    }
+    const device = s.device || syncDevice();
+    const next = { ...s, on: true, remote, keepsHere: !!o.keepsHere, offsite: o.offsite || '', device, label: String(o.label || s.label || '').trim() || device };
+    writeSettings({ ...readSettings(), sync: next });
+    const r = await syncSerial(async () => {
+      let author = '';
+      try { author = (JSON.parse(fs.readFileSync(LIBRARY_FILE, 'utf8')) || {}).authorName || ''; } catch { /* none */ }
+      syncLib.heartbeat(LIBRARY_DIR, device, next.label, { open: true });
+      return syncLib.setup(LIBRARY_DIR, { remote, author, device });
+    });
+    syncActive = syncOn();
+    await refreshSyncStatus();
+    return { ok: true, pushed: r.pushed, changed: (r.pulled && r.pulled.changed) || [] };
+  } catch (err) {
+    logError('sync setup', err);
+    return { error: String(err.message || err).split('\n')[0] };
+  }
+});
+// File → Back Up Now: commit, then a bundle in the off-site folder (none
+// when nothing is new since the last)
+ipcMain.handle('sync:backupNow', async () => {
+  if (!syncOn() || !syncSettings().offsite) return { error: t('Turn on sync with an off-site folder first (File → Sync…).') };
+  try {
+    await syncCommit('backup');
+    const name = await syncSerial(() => bundleIfDue(true));
+    await refreshSyncStatus();
+    return { name: name || null };
+  } catch (err) {
+    logError('sync bundle', err);
+    await refreshSyncStatus({ error: String(err.message || err) });
+    return { error: String(err.message || err).split('\n')[0] };
+  }
+});
+
+// File → Export Library as Zip…: the daily backup's zip (every book, no
+// .git, no Backups), saved wherever the writer says
+async function exportLibraryZip() {
+  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: t('Export the library as a zip'),
+    defaultPath: path.join(app.getPath('desktop'), 'NEO Library ' + new Date().toISOString().slice(0, 10) + '.zip'),
+    filters: [{ name: 'Zip', extensions: ['zip'] }]
+  });
+  if (canceled || !filePath) return;
+  ensureLibrary();
+  await new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(path.join(__dirname, 'backup-worker.js'), [], { serviceName: 'NEO export' });
+    child.on('message', (msg) => { try { child.kill(); } catch { /* gone */ } if (msg && msg.ok) resolve(); else reject(new Error((msg && msg.error) || 'the export failed')); });
+    child.on('exit', (code) => { if (code) reject(new Error('the export stopped (' + code + ')')); });
+    child.postMessage({ libraryDir: LIBRARY_DIR, target: filePath, keep: Infinity });
+  });
+  sendToWindow({ type: 'toast', text: t('The library is saved as {name}.', { name: path.basename(filePath) }) });
+}
+
+// Quitting: the last commit, its push and the day's bundle, each with 10
+// seconds at most. What didn't make it goes at the next launch.
+const withLimit = (p, ms) => Promise.race([p, new Promise((resolve) => setTimeout(() => resolve('timeout'), ms))]);
+app.on('before-quit', (e) => {
+  if (syncQuitDone || !syncActive || !syncOn()) return;
+  e.preventDefault();
+  if (syncQuitting) return;
+  syncQuitting = true;
+  clearTimeout(syncQuietTimer);
+  (async () => {
+    try {
+      const s = syncSettings();
+      // the window's last saves land first
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      syncLib.heartbeat(LIBRARY_DIR, syncDevice(), s.label || syncDevice(), { open: false });
+      await withLimit(syncSerial(async () => {
+        await syncLib.commit(LIBRARY_DIR, { message: 'Closing NEO, ' + syncDevice() });
+        await syncLib.push(LIBRARY_DIR, { timeout: SYNC_QUIT_LIMIT_MS });
+      }), SYNC_QUIT_LIMIT_MS);
+      if (s.offsite) await withLimit(syncSerial(() => syncLib.bundle(LIBRARY_DIR, s.offsite, { timeout: SYNC_QUIT_LIMIT_MS }).catch((err) => logError('sync bundle', err))), SYNC_QUIT_LIMIT_MS);
+    } catch (err) {
+      logError('sync quit', err);
+    } finally {
+      syncQuitDone = true;
+      app.quit();
+    }
+  })();
+});
+
+// ---------------------------------------------------------------------------
 // Robustness: error log, daily backups, single instance
 // ---------------------------------------------------------------------------
 const ERROR_LOG = () => path.join(LIBRARY_DIR, 'neo-errors.log');
@@ -2693,6 +2962,8 @@ function createWindow() {
   win.on('resize', rememberSoon);
   win.on('move', rememberSoon);
   win.on('close', remember);
+  win.on('blur', syncOnBlur);
+  win.on('hide', syncOnBlur);
 
   // Right-click on text: Cut, Copy, Paste, Select All — and nothing else.
   // Handing macOS the frame (where the selection sits) is what invites it to
@@ -3133,6 +3404,11 @@ function buildMenu() {
           accelerator: 'CmdOrCtrl+Shift+I',
           click: () => sendToWindow({ type: 'import' })
         },
+        { type: 'separator' },
+        { label: t('Sync…'), click: () => sendToWindow({ type: 'syncDialog' }) },
+        { label: t('Back Up Now'), click: () => sendToWindow({ type: 'backupNow' }) },
+        { label: t('Export Library as Zip…'), click: () => { exportLibraryZip().catch((err) => logError('export zip', err)); } },
+        { type: 'separator' },
         {
           label: t('Import Scrivener Project…'),
           click: () => sendToWindow({ type: 'importScrivener' })
@@ -3806,6 +4082,7 @@ app.whenReady().then(() => {
     try { initLanguage(); } catch (err) { logError('language', err); }
     try { checkLibraryWritable(); } catch (err) { logError('library check', err); }
     try { ensureLibrary(); } catch (err) { logError('library', err); }
+    try { syncActive = syncOn(); } catch (err) { logError('sync', err); }
     createWindow();
     try { announceLibraryFallback(); } catch (err) { logError('library notice', err); }
     // NEO Pocket's folder may be here already, or arrive while NEO is open

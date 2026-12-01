@@ -248,6 +248,8 @@ $('#nav-list').addEventListener('keydown', (e) => {
 
 loadLibrary().then(() => {
   applyLook();
+  // the other computer's work since this one last looked (sync.js)
+  syncPullNow('launch').catch((err) => window.neo.logError('sync: ' + (err && err.message || err)));
   typewriterEnabled = !!library.typewriter;
   applyTypewriter();
   // the voices load on the first ask, which on Linux can take a moment: ask
