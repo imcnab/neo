@@ -2147,6 +2147,8 @@ window.neo.onMenu(async (msg) => {
   if (msg.type === 'pressHold') pressHoldOn = !!msg.value;
   if (msg.type === 'focus') setFocus(msg.value);
   if (msg.type === 'focusCycle') cycleFocus();
+  if (msg.type === 'sceneView') setSceneView(msg.value);
+  if (msg.type === 'sceneStep' && sceneBook()) stepScene(msg.value);
   if (msg.type === 'import') importBooks();
   if (msg.type === 'importChapters') importChapters();
   if (msg.type === 'stats') openStats();

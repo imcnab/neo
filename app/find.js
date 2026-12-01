@@ -188,6 +188,8 @@ function gotoMatch(i) {
   if (!m.length) return;
   searchState.idx = ((i % m.length) + m.length) % m.length;
   paintHighlights();
+  // a match in a scene that isn't on the page brings that scene up
+  if (currentTab === 'manuscript') sceneShowNode(m[searchState.idx].range.startContainer);
   try {
     const rect = m[searchState.idx].range.getBoundingClientRect();
     $('#paper-scroll').scrollTop += rect.top - window.innerHeight * 0.45;

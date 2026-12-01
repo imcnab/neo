@@ -266,7 +266,10 @@ function persistChapter(chId, html) {
   if (html === undefined) html = chapterHTML[chId] || '';
   // a book of scene files: no scene break goes to disk without its id
   if (sceneBook() && html === chapterHTML[chId]) {
-    const body = chapterBodyEl(chId);
+    // (the page's body only when it holds this text: an undo sets the text
+    // before it redraws the page)
+    const shown = chapterBodyEl(chId);
+    const body = shown && captureBody(shown) === html ? shown : null;
     const healed = body ? (healSceneIds(body) ? captureBody(body) : html) : healSceneIdsHtml(html);
     if (healed !== html) html = chapterHTML[chId] = healed;
     refreshSceneList(chId, body);

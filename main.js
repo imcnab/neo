@@ -2889,7 +2889,7 @@ ipcMain.on('uizoom:state', (_e, z) => {
 });
 // View and Format menu ticks: the focus level, the page, Brighter Interface, and the writing
 // format the page is using (body font, drop cap style, paragraph alignment).
-let viewState = { focus: 'off', pageTheme: 'night', uiBright: false, bodyFont: '', dropCap: 'literary', align: null };
+let viewState = { focus: 'off', pageTheme: 'night', uiBright: false, bodyFont: '', dropCap: 'literary', align: null, sceneView: null };
 let keptTheme = null;
 ipcMain.on('view:state', (e, st) => {
   st = st || {};
@@ -2899,7 +2899,9 @@ ipcMain.on('view:state', (e, st) => {
     uiBright: !!st.uiBright,
     bodyFont: typeof st.bodyFont === 'string' ? st.bodyFont : '',
     dropCap: typeof st.dropCap === 'string' ? st.dropCap : 'literary',
-    align: ['left', 'center', 'right', 'justify'].includes(st.align) ? st.align : null
+    align: ['left', 'center', 'right', 'justify'].includes(st.align) ? st.align : null,
+    // a book of scene files is open: one scene, its chapter or the whole book
+    sceneView: ['scene', 'chapter', 'book'].includes(st.sceneView) ? st.sceneView : null
   };
   // this computer's page, for the window's color at the next start
   if (next.pageTheme !== keptTheme) {
@@ -3253,6 +3255,19 @@ function buildMenu() {
             { label: t('Sentence'), type: 'radio', checked: viewState.focus === 'sentence', click: () => sendToWindow({ type: 'focus', value: 'sentence' }) },
             { label: t('Paragraph'), type: 'radio', checked: viewState.focus === 'paragraph', click: () => sendToWindow({ type: 'focus', value: 'paragraph' }) },
             { label: t('Off'), type: 'radio', checked: viewState.focus === 'off', click: () => sendToWindow({ type: 'focus', value: 'off' }) }
+          ]
+        },
+        {
+          // a book of scene files: how much of it the page shows (app/scenes.js)
+          label: t('Scenes'),
+          enabled: !!viewState.sceneView,
+          submenu: [
+            { label: t('Scene'), type: 'radio', checked: viewState.sceneView === 'scene', click: () => sendToWindow({ type: 'sceneView', value: 'scene' }) },
+            { label: t('Chapter'), type: 'radio', checked: viewState.sceneView === 'chapter', click: () => sendToWindow({ type: 'sceneView', value: 'chapter' }) },
+            { label: t('Whole Book'), type: 'radio', checked: viewState.sceneView === 'book', click: () => sendToWindow({ type: 'sceneView', value: 'book' }) },
+            { type: 'separator' },
+            { label: t('Next Scene'), accelerator: 'Alt+CmdOrCtrl+Down', registerAccelerator: false, click: () => sendToWindow({ type: 'sceneStep', value: 1 }) },
+            { label: t('Previous Scene'), accelerator: 'Alt+CmdOrCtrl+Up', registerAccelerator: false, click: () => sendToWindow({ type: 'sceneStep', value: -1 }) }
           ]
         },
         { type: 'separator' },
