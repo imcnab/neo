@@ -89,6 +89,16 @@ test('the book opens on its first scene alone', async () => {
   assert.equal(await js(`document.querySelector('#chapters .sv-title').textContent`), 'First scene words about lanterns.');
 });
 
+test('the book\'s title page shows only in the whole-book view', async () => {
+  const shown = () => js(`getComputedStyle(document.getElementById('title-page')).display !== 'none'`);
+  assert.equal(await shown(), false, 'not above a scene');
+  await js(`setSceneView('chapter')`);
+  assert.equal(await shown(), false, 'not above a chapter');
+  await js(`setSceneView('book')`);
+  assert.equal(await shown(), true, 'the whole book has it');
+  await js(`setSceneView('scene')`);
+});
+
 test('the binder lists every scene under its chapter, by title, in order', async () => {
   const b = await binder();
   const a = b.find((x) => x.ch === 'ch-a');

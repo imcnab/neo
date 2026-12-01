@@ -2474,6 +2474,7 @@ html:lang(ko) :is(#aux-paper h2, .pen-slot, .shelf-label, .shelf-bound-mark, .pt
 /* SCENES: a book of scene files shows one scene, or one chapter, at a time
    (app/scenes.js). Other scenes and chapters are hidden, never removed:
    data-svoff and .sv-off are the screen's own marks. */
+#paper.sv-narrow > #title-page { display: none; }
 #chapters.sv-scene > .chapter.sv-off,
 #chapters.sv-chapter > .chapter.sv-off { display: none; }
 #chapters.sv-scene .chapter-body > [data-svoff],
