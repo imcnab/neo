@@ -597,6 +597,7 @@ function reportViewState() {
     bodyFont: (library.fonts && library.fonts.body) || '',
     dropCap: (library.fonts && library.fonts.dropcap) || 'literary',
     align: currentAlign(),
+    sceneView: book && sceneBook() ? sceneViewMode() : null,
   };
   const key = JSON.stringify(payload);
   if (key === viewStateSent) return;

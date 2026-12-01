@@ -145,6 +145,7 @@ function renderNav() {
   });
   list.appendChild(gap(book.chapterOrder.length));
   justAddedEntry = null;
+  renderBinderScenes(); // a book of scene files: each chapter's scenes under it
   renderContentsLists();
 }
 

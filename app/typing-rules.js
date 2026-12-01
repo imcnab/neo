@@ -210,7 +210,7 @@ function captureBody(body) {
   // after a scene break, for the screen only)
   // (and a script's page breaks, (CONT'D) and suggestions)
   return dropJunkSpans(body.innerHTML).replace(/<(b|i|em|strong|u|s|strike|sub|sup)\s+style="[^"]*"/g, '<$1').replace(/<p\b[^>]*>/g, (tag) => tag.replace(/ data-(?:attr|speech|first|walk|fnopen)=""/g, '')
-    .replace(/ data-(?:pg|fill|contd|ghost|ghost-empty|sp-paste|scene-note|stype)(?:="[^"]*")?/g, ''));
+    .replace(/ data-(?:pg|fill|contd|ghost|ghost-empty|sp-paste|scene-note|stype|svoff|svlabel)(?:="[^"]*")?/g, ''));
 }
 
 // The engine's style spans (stripJunkSpans), left out of what's saved. A
@@ -453,7 +453,7 @@ document.addEventListener('selectionchange', () => {
 
 function syncChapter(body, chId) {
   markDialogueOpening(body);
-  if (healSceneIds(body)) { refreshSceneList(chId, body); paintSceneTypes(chId, body); } // a new *** or a moved one
+  if (healSceneIds(body)) { refreshSceneList(chId, body); paintSceneTypes(chId, body); sceneViewAfterSync(body, chId); } // a new *** or a moved one
   chapterHTML[chId] = captureBody(body);
   wordCache[chId] = null;
   scheduleChapterSave(chId);

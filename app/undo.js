@@ -155,6 +155,7 @@ function captureStructure(label, opts) {
     sectionNotes: JSON.parse(JSON.stringify(book.sectionNotes || {})),
     looseCards: JSON.parse(JSON.stringify(book.looseCards || [])),
     sceneNotes: { ...(book.sceneNotes || {}) },
+    chapters: book.chapters ? JSON.parse(JSON.stringify(book.chapters)) : null, // a book of scene files' scene lists
     darlings: JSON.parse(JSON.stringify(darlings)),
     stickies: JSON.parse(JSON.stringify(stickies))
   };
@@ -204,6 +205,14 @@ async function structuralUndo(fromRedo) {
   book.chapterOrder = snap.chapterOrder;
   book.chapterKinds = snap.chapterKinds;
   chapterHTML = restored;
+  // a book of scene files: a chapter put back has its scenes back (its first
+  // scene's id included); the lists follow the text
+  if (snap.chapters && book.chapters) {
+    for (const chId of Object.keys(restored)) {
+      if (restored[chId] === snap.chapterHTML[chId] && snap.chapters[chId]) book.chapters[chId] = snap.chapters[chId];
+    }
+    for (const chId of book.chapterOrder) refreshSceneList(chId, null);
+  }
   if (kindsOnly) wordsFromDisk();
   for (const { chId, html } of displaced) {
     const holder = document.createElement('div');
